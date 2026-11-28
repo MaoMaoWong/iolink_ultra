@@ -212,7 +212,7 @@ static uint8_t IolPhy_LineBit(void){
  *   1) 录下每个 C/Q 跳变，存 (电平<<16)|间隔us
  *   2) 事后建时间轴，找起始位，在比特中点采样
  * 这比"等起始位再同步采样"稳：不会因为第一位判断偏了就整帧崩掉。 */
-#define IOLPHY_MAX_EDGES 40u
+#define IOLPHY_MAX_EDGES 64u
 #define IOLPHY_MAX_SEGS  (IOLPHY_MAX_EDGES+1u)
 
 static uint32_t s_edges[IOLPHY_MAX_EDGES];   /* (level<<16)|dt_us */
@@ -300,54 +300,52 @@ static uint8_t IolPhy_LevelAt(uint32_t ts){
 }
 
 /* 从段表里解出最多 len 个字节（8E1）。
- * 只接受：前一段是高、低电平约 1 bit 宽、校验对、停止位为高。 */
+ * 只接受：前一段是高、本段是低、校验位对、停止位为高。
+ *
+ * 起始位**不设宽度上限**。起始位后面紧跟 0 数据位时会连成一片：
+ * DT35 应答 0x60 的 D0..D4 全是 0，起始位实测被拉长到 6 bit(158us)。
+ * 参考工程的 decode_capture.py 卡了 1.6bit 上限，只因为它的唤醒应答
+ * 0x17 的 D0=1（起始位天然独立）才没暴露这个问题。 */
 static uint16_t IolPhy_Decode(uint8_t *buf,uint16_t len){
     uint16_t got=0u;
-    uint16_t i;
+    uint16_t i=1u;
     uint32_t bt=s_phy.bit_us;
 
-    for(i=1u;i<s_seg_n&&got<len;i++){
+    while(i<s_seg_n&&got<len){
         uint32_t s0=s_seg_t[i];
         uint32_t dt=s_seg_dt[i];
         uint32_t prev_dt=s_seg_dt[i-1u];
+        uint32_t base;
+        uint8_t d=0u;
+        uint8_t p=0u;
+        uint8_t k;
 
-        if(s_seg_lv[i]!=0u||s_seg_lv[i-1u]!=1u){
-            continue;
-        }
-        if(dt<(bt*7u)/10u||dt>bt*16u/10u){
-            continue;
-        }
-        if(prev_dt<(bt*7u)/10u){
+        if(s_seg_lv[i]!=0u||s_seg_lv[i-1u]!=1u||
+           dt<(bt*7u)/10u||prev_dt<(bt*7u)/10u){
+            i++;
             continue;
         }
         if(s0+11u*bt>s_seg_total+bt){
+            break;                      /* 后面更短的帧也放不下，直接收工 */
+        }
+
+        base=s0+bt+bt/2u;               /* 起始位后 1.5 bit */
+        for(k=0u;k<8u;k++){
+            uint8_t b=IolPhy_LevelAt(base+bt*k);
+            d|=(uint8_t)(b<<k);
+            p^=b;
+        }
+        if(IolPhy_LevelAt(base+bt*8u)!=p||IolPhy_LevelAt(base+bt*9u)!=1u){
+            i++;                        /* 校验位或停止位不对，不是真起始位 */
             continue;
         }
 
-        {
-            uint32_t base=s0+bt+bt/2u;      /* 起始位后 1.5 bit */
-            uint8_t d=0u;
-            uint8_t p=0u;
-            uint8_t k;
+        buf[got++]=d;
 
-            for(k=0u;k<8u;k++){
-                uint8_t b=IolPhy_LevelAt(base+bt*k);
-                d|=(uint8_t)(b<<k);
-                p^=b;
-            }
-            if(IolPhy_LevelAt(base+bt*8u)!=p){
-                continue;                   /* 校验位不对 */
-            }
-            if(IolPhy_LevelAt(base+bt*9u)!=1u){
-                continue;                   /* 停止位不对 */
-            }
-
-            buf[got++]=d;
-
-            /* 跳过这一帧的数据+校验位，停止位留给下一帧 */
-            while(i<s_seg_n&&s_seg_t[i]<base+bt*8u+bt/2u){
-                i++;
-            }
+        /* 跳到本帧停止位中间（起始位后 10.5 bit），
+         * 停止位留着当下一帧的前导高电平，prev_dt 检查才过得去。 */
+        while(i<s_seg_n&&s_seg_t[i]<s0+bt*10u+bt/2u){
+            i++;
         }
     }
     return got;

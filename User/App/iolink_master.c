@@ -179,6 +179,12 @@ static bool Master_Wakeup(Master_TypeDef *m){
         return false;
     }
 
+    /* 5. 让设备进 OPERATE。
+     * 照参考实现的 dl_write_type_0(&m_sequence0, 0x99, 0x00)：
+     * 写 Page 通道地址 0，OD=0x99（IO-Link 1.1 的 MasterCommand「启动完成」）。
+     * 不做这一步设备会停在 STARTUP，过程数据不刷新。 */
+    (void)Master_Transact(m,IL_RW_WRITE,IL_CH_PAGE,0x00u,IL_MSEQ_0,0x99u,1u);
+
     return true;
 }
 
@@ -215,7 +221,15 @@ static void Master_TxnFailed(Master_TypeDef *m,uint32_t now_ms){
     m->next_cycle_ms=now_ms+m->cycle_ms;
 }
 
-/* ---------------- 周期读 ---------------- */
+/* ---------------- 周期读过程数据 ----------------
+ * DT35 的过程数据是 2 字节（距离值，单位取决于分辨率设置）。
+ *
+ * 请求帧照参考实现的 dl_read_type_2_2（已验证能读出距离）：
+ *   MC   = 0x80|0x60|0x11 = 0xF1   （Read / ISDU 通道 / 地址 0x11=Idle_1）
+ *   CKT  = 0x80|cks6(0x52^0xF1^0x80) = 0x94   （类型位 10 = M-sequence Type 2）
+ * 设备回 4 字节：OD + PD0 + PD1 + CKS，PD = (PD0<<8)|PD1（大端）。
+ */
+#define IOL_PD_READ_ADDR 0x11u   /* Idle_1 流控字节，参考实现就这么传 */
 static bool Master_StartRead(Master_TypeDef *m){
     IL_Frame_TypeDef *f=&m->frame;
     size_t n;
@@ -223,7 +237,7 @@ static bool Master_StartRead(Master_TypeDef *m){
     f->rw=IL_RW_READ;
     f->channel=IL_CH_ISDU;
     f->mseq=IL_MSEQ_2;
-    f->address=0x11u;
+    f->address=IOL_PD_READ_ADDR;
     f->od=0u;
 
     n=IL_Frame_BuildReq(f,m->tx_buf,sizeof(m->tx_buf));
@@ -286,13 +300,20 @@ void Master_Process(Master_TypeDef *m,uint32_t now_ms){
             m->txn_active=false;
 
             if(IL_Frame_ParseRsp(&m->frame,m->rx_buf,m->ev_rx_len)==IL_OK){
-                m->pd[0]=m->frame.pd[0];
-                m->pd[1]=m->frame.pd[1];
+                uint8_t len=m->frame.pd_len;
+                uint8_t k;
+
+                if(len>sizeof(m->pd)){
+                    len=(uint8_t)sizeof(m->pd);
+                }
+                for(k=0u;k<len;k++){
+                    m->pd[k]=m->frame.pd[k];
+                }
                 m->pd_valid=m->frame.pd_valid;
                 m->retries=0u;
                 m->err_count=0u;
                 if(m->cb.OnPd!=NULL){
-                    m->cb.OnPd(m->user,m->pd,2u,m->pd_valid);
+                    m->cb.OnPd(m->user,m->pd,len,m->pd_valid);
                 }
             }else{
                 Master_TxnFailed(m,now_ms);

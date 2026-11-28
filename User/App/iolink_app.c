@@ -70,19 +70,27 @@ void IolApp_Init(void){
     (void)ok;
 }
 
-/* 进 OPERATE 后确认一次距离单位。最多试 3 次，失败不阻塞周期读，只是把 valid 关掉。 */
+/* 进 OPERATE 后确认一次距离单位。最多试 3 次，失败不阻塞周期读，只是把 valid 关掉。
+ *
+ * 正常情况这里只做一次读，读完就完事，不碰写路径。
+ * 只有读到的不是 0.1mm（传感器被换过 / 恢复出厂）才写，而且**必须回读确认**：
+ * 实测 ISDU 写成功之后紧接的那一次事务一定失败（残留字节顶位），
+ * 再下一次才正常；写返回的错误码也不可信，所以只能认回读的值。 */
 static uint8_t s_res_tries;
 
 static void IolApp_CheckResolution(void){
-    uint8_t buf[2]={0};
-    uint8_t len=0u;
+    uint8_t buf[2];
+    uint8_t len;
+    uint8_t i;
 
     if(s_res_checked||s_res_tries>=3u){
         return;
     }
     s_res_tries++;
 
-    if(ISDU_Read(&s_master,0x69u,buf,(uint8_t)sizeof(buf),&len)!=IL_OK||len<1u){
+    buf[0]=0xFFu;
+    len=0u;
+    if(ISDU_Read(&s_master,0x69u,buf,2u,&len)!=IL_OK||len<1u){
         return;                     /* 读不出来，下一个 tick 再试 */
     }
     if(buf[0]==(uint8_t)DT35_RES_0_1MM){
@@ -91,9 +99,16 @@ static void IolApp_CheckResolution(void){
         return;
     }
 
-    /* 不是 0.1mm 才写（写路径目前不可靠，尽量不碰） */
-    if(DT35_SetResolution(&s_master,DT35_RES_0_1MM)==IL_OK){
-        s_res_ok=true;
+    /* 单位不对：写 0.1mm + 反复回读确认，最多 4 轮 */
+    for(i=0u;i<4u;i++){
+        (void)DT35_SetResolution(&s_master,DT35_RES_0_1MM);
+        buf[0]=0xFFu;
+        len=0u;
+        if(ISDU_Read(&s_master,0x69u,buf,2u,&len)==IL_OK&&
+           len>=1u&&buf[0]==(uint8_t)DT35_RES_0_1MM){
+            s_res_ok=true;
+            break;
+        }
     }
     s_res_checked=true;
 }

@@ -110,7 +110,7 @@ static void IolPhy_CalibrateBit(void){
 /* 只记波特率，不再动 USART3。
  * 收发全走 GPIO，USART3 只是占着 PB10/PB11/PB14 的复用功能，
  * 把引脚抢回来之后硬件外设不参与任何时序。 */
-IolPhy_Status_t IolPhy_SetBaud(uint32_t baud){
+IolPhy_Status_TypeDef IolPhy_SetBaud(uint32_t baud){
     if(baud==0u){
         return IOLPHY_ERR_PARAM;
     }
@@ -148,7 +148,7 @@ void IolPhy_Init(void){
     (void)IolPhy_SetBaud(38400u);   /* 内部会做位宽标定 */
 }
 
-IolPhy_Status_t IolPhy_RxArm(uint8_t *buf,uint16_t len){
+IolPhy_Status_TypeDef IolPhy_RxArm(uint8_t *buf,uint16_t len){
     if(buf==NULL||len==0u){
         return IOLPHY_ERR_PARAM;
     }
@@ -369,7 +369,7 @@ static uint16_t IolPhy_Decode(uint8_t *buf,uint16_t len){
 /* 发送 + 接收是一个整体事务（照参考固件 tx_byte -> txen(0) -> capture）：
  * 位模拟接收是阻塞的，放进 TxStart 里才不会漏掉设备回的第一位。
  * 调用顺序：先 IolPhy_RxArm 登记缓冲，再 IolPhy_TxStart。 */
-IolPhy_Status_t IolPhy_TxStart(uint8_t *buf,uint16_t len){
+IolPhy_Status_TypeDef IolPhy_TxStart(uint8_t *buf,uint16_t len){
     uint16_t i;
 
     if(buf==NULL||len==0u){
@@ -444,7 +444,7 @@ void IolPhy_SetEventCallback(IolPhy_EventCallback_TypeDef cb,void *user){
 }
 
 /* 同步接收：录边沿 -> 建段表 -> 解码，然后上报事件 */
-IolPhy_Status_t IolPhy_RxStartNow(void){
+IolPhy_Status_TypeDef IolPhy_RxStartNow(void){
     uint16_t n;
 
     if(s_phy.rx_buf==NULL||s_phy.rx_len==0u){

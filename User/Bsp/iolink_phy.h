@@ -17,7 +17,7 @@ typedef enum{
     IOLPHY_ERR_PARAM,
     IOLPHY_ERR_BUSY,
     IOLPHY_ERR_HAL
-}IolPhy_Status_t;
+}IolPhy_Status_TypeDef;
 
 typedef enum{
     IOLPHY_EVENT_TX_DONE,
@@ -40,12 +40,12 @@ void IolPhy_Init(void);
 //TIM3 1MHz 计数,16 位,超过 65ms 会回绕
 void IolPhy_DelayUs(uint32_t us);
 
-IolPhy_Status_t IolPhy_SetBaud(uint32_t baud);
+IolPhy_Status_TypeDef IolPhy_SetBaud(uint32_t baud);
 
 //只登记缓冲,真正挂接收在 TX 完成中断里
-IolPhy_Status_t IolPhy_RxArm(uint8_t *buf,uint16_t len);
+IolPhy_Status_TypeDef IolPhy_RxArm(uint8_t *buf,uint16_t len);
 
-IolPhy_Status_t IolPhy_TxStart(uint8_t *buf,uint16_t len);
+IolPhy_Status_TypeDef IolPhy_TxStart(uint8_t *buf,uint16_t len);
 
 void IolPhy_Abort(void);
 
@@ -64,6 +64,6 @@ void IolPhy_RxPinToInput(void);
 void IolPhy_DePinToGpio(void);
 
 /* 立刻用已登记的缓冲区挂一次接收（同步阻塞，位模拟） */
-IolPhy_Status_t IolPhy_RxStartNow(void);
+IolPhy_Status_TypeDef IolPhy_RxStartNow(void);
 
 #endif

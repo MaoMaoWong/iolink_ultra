@@ -25,12 +25,12 @@ extern TIM_HandleTypeDef htim3;
 static volatile uint8_t s_irq_flag;
 
 /* ---------------- 内部工具 ---------------- */
-static Max14824_Status_t Max14824_DelayUs(uint16_t us);
-static Max14824_Status_t Max14824_Xfer(uint8_t dev,uint8_t reg,uint8_t write,uint8_t data,uint8_t *out);
-static Max14824_Status_t Max14824_ModifyMode(uint8_t dev,uint8_t set,uint8_t clr);
+static Max14824_Status_TypeDef Max14824_DelayUs(uint16_t us);
+static Max14824_Status_TypeDef Max14824_Xfer(uint8_t dev,uint8_t reg,uint8_t write,uint8_t data,uint8_t *out);
+static Max14824_Status_TypeDef Max14824_ModifyMode(uint8_t dev,uint8_t set,uint8_t clr);
 
 /* TIM3 已经配成 1MHz 自由计数，CNT 就是微秒 */
-static Max14824_Status_t Max14824_DelayUs(uint16_t us)
+static Max14824_Status_TypeDef Max14824_DelayUs(uint16_t us)
 {
     uint32_t t0 = htim3.Instance->CNT;
 
@@ -103,7 +103,7 @@ static void Max14824_SpiPinsToGpio(void)
 }
 #endif /* !MAX14824_USE_HW_SPI */
 
-static Max14824_Status_t Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t write,
+static Max14824_Status_TypeDef Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t write,
                                        uint8_t data, uint8_t *out)
 {
     uint8_t cmd;
@@ -146,10 +146,10 @@ static Max14824_Status_t Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t write,
 }
 
 /* Mode 是读改写：D4..D2 是只读故障位，写回去也不会变 */
-static Max14824_Status_t Max14824_ModifyMode(uint8_t dev, uint8_t set, uint8_t clr)
+static Max14824_Status_TypeDef Max14824_ModifyMode(uint8_t dev, uint8_t set, uint8_t clr)
 {
     uint8_t mode = 0u;
-    Max14824_Status_t ret;
+    Max14824_Status_TypeDef ret;
 
     ret = Max14824_Xfer(dev, MAX_REG_MODE, 0u, 0u, &mode);
     if (ret != MAX_OK) {
@@ -160,12 +160,12 @@ static Max14824_Status_t Max14824_ModifyMode(uint8_t dev, uint8_t set, uint8_t c
 }
 
 /* ---------------- 寄存器读写 ---------------- */
-Max14824_Status_t Max14824_WriteReg(uint8_t reg, uint8_t val)
+Max14824_Status_TypeDef Max14824_WriteReg(uint8_t reg, uint8_t val)
 {
     return Max14824_Xfer(MAX14824_DEV_DEFAULT, reg, 1u, val, NULL);
 }
 
-Max14824_Status_t Max14824_ReadReg(uint8_t reg, uint8_t *val)
+Max14824_Status_TypeDef Max14824_ReadReg(uint8_t reg, uint8_t *val)
 {
     if (val == NULL) {
         return MAX_ERR_PARAM;
@@ -174,10 +174,10 @@ Max14824_Status_t Max14824_ReadReg(uint8_t reg, uint8_t *val)
 }
 
 /* 读 Status 会清掉 D3..D0 的中断位 */
-Max14824_Status_t Max14824_ReadStatus(Max14824_Regs_t *st)
+Max14824_Status_TypeDef Max14824_ReadStatus(Max14824_Regs_TypeDef *st)
 {
     uint8_t raw = 0u;
-    Max14824_Status_t ret;
+    Max14824_Status_TypeDef ret;
 
     if (st == NULL) {
         return MAX_ERR_PARAM;
@@ -199,10 +199,10 @@ Max14824_Status_t Max14824_ReadStatus(Max14824_Regs_t *st)
 
 /* 读 C/Q 线当前是不是低：q_lvl 本身就是"C/Q 低 = 1"
  * 注意：内部走 ReadStatus，会把中断位清掉 */
-Max14824_Status_t Max14824Bsp_GetLineLow(uint8_t *low)
+Max14824_Status_TypeDef Max14824Bsp_GetLineLow(uint8_t *low)
 {
-    Max14824_Regs_t st;
-    Max14824_Status_t ret;
+    Max14824_Regs_TypeDef st;
+    Max14824_Status_TypeDef ret;
 
     if (low == NULL) {
         return MAX_ERR_PARAM;
@@ -216,9 +216,9 @@ Max14824_Status_t Max14824Bsp_GetLineLow(uint8_t *low)
 }
 
 /* ---------------- 初始化 / 复位 ---------------- */
-Max14824_Status_t Max14824_Reset(uint8_t dev)
+Max14824_Status_TypeDef Max14824_Reset(uint8_t dev)
 {
-    Max14824_Status_t ret;
+    Max14824_Status_TypeDef ret;
 
     /* 软复位：所有寄存器回默认，状态寄存器清空，IRQ 释放 */
     ret = Max14824_Xfer(dev, MAX_REG_MODE, 1u, MAX_MODE_RST, NULL);
@@ -235,9 +235,9 @@ Max14824_Status_t Max14824_Reset(uint8_t dev)
  *     m14_write(1, 0x50u);   delay_us(200);
  * 不写 DIOConfig、不写 Mode、不置 C/QDEn/Q、也不做软复位。
  * 驱动器完全由 TXEN(PB14) 手动控制，C/Q 直接跟随 TXC。 */
-Max14824_Status_t Max14824_Init(void)
+Max14824_Status_TypeDef Max14824_Init(void)
 {
-    Max14824_Status_t ret;
+    Max14824_Status_TypeDef ret;
 
 #if MAX14824_USE_HW_SPI
     /* 硬件 SPI：PA5/6/7 保持 SPI1 复用功能，不能再抢成 GPIO。
@@ -274,7 +274,7 @@ Max14824_Status_t Max14824_Init(void)
 }
 
 /* ---------------- SIO ---------------- */
-Max14824_Status_t Max14824_SetSioOutput(uint8_t level)
+Max14824_Status_TypeDef Max14824_SetSioOutput(uint8_t level)
 {
     uint8_t cfg = (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_DRVEN);
 
@@ -295,7 +295,7 @@ Max14824_Status_t Max14824_SetSioOutput(uint8_t level)
  *
  * 所以空闲/接收阶段用 0x18 保持总线为高，
  * 发送阶段用 0x50 + TXEN 控制方向。 */
-Max14824_Status_t Max14824_SetSdci(uint32_t baud)
+Max14824_Status_TypeDef Max14824_SetSdci(uint32_t baud)
 {
     uint8_t cfg = (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_HISLEW);
 
@@ -308,17 +308,17 @@ Max14824_Status_t Max14824_SetSdci(uint32_t baud)
 
 /* 空闲态配置：驱动器常开、推挽、TXC 高 -> C/Q 高。
  * 用于唤醒之后和设备应答期间，避免总线浮空被拉低。 */
-Max14824_Status_t Max14824_SetIdle(void)
+Max14824_Status_TypeDef Max14824_SetIdle(void)
 {
     return Max14824_WriteReg(MAX_REG_CQCONFIG,
                              (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_DRVEN | MAX_CQ_HISLEW));
 }
 
 /* 只改 C/QDEn 位：唤醒期间保持驱动器常开，对应 2024 版 L6360 的 EN_C/Q 一直拉高 */
-Max14824_Status_t Max14824_SetDriverEnable(uint8_t enable)
+Max14824_Status_TypeDef Max14824_SetDriverEnable(uint8_t enable)
 {
     uint8_t cfg = 0u;
-    Max14824_Status_t ret;
+    Max14824_Status_TypeDef ret;
 
     ret = Max14824_Xfer(MAX14824_DEV_DEFAULT, MAX_REG_CQCONFIG, 0u, 0u, &cfg);
     if (ret != MAX_OK) {
@@ -334,7 +334,7 @@ Max14824_Status_t Max14824_SetDriverEnable(uint8_t enable)
     return Max14824_Xfer(MAX14824_DEV_DEFAULT, MAX_REG_CQCONFIG, 1u, cfg, NULL);
 }
 
-Max14824_Status_t Max14824_DriverOff(uint8_t dev)
+Max14824_Status_TypeDef Max14824_DriverOff(uint8_t dev)
 {
     return Max14824_Xfer(dev, MAX_REG_CQCONFIG, 1u, MAX_CQ_PUSHPULL, NULL);
 }
@@ -345,12 +345,12 @@ Max14824_Status_t Max14824_DriverOff(uint8_t dev)
  * 芯片就会自动判断设备当前的 C/Q 极性并产生正确的唤醒脉冲。
  *
  * 本板 WUEN 引脚虚焊，所以用软件位 Mode.WuEnBit=1 走同一条内部通路。 */
-Max14824_Status_t Max14824_EnableWakeupGen(uint8_t dev)
+Max14824_Status_TypeDef Max14824_EnableWakeupGen(uint8_t dev)
 {
     return Max14824_ModifyMode(dev, MAX_MODE_WUEN, 0u);
 }
 
-Max14824_Status_t Max14824_DisableWakeupGen(uint8_t dev)
+Max14824_Status_TypeDef Max14824_DisableWakeupGen(uint8_t dev)
 {
     return Max14824_ModifyMode(dev, 0u, MAX_MODE_WUEN);
 }

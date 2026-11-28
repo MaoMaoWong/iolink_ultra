@@ -10,11 +10,10 @@
 #define MAX14824_DEV_DEFAULT (0x00u)
 #define MAX14824_SPI_TIMEOUT (2u)
 
-/* 1 = 用硬件 SPI1（16 bit 一帧），0 = GPIO 位模拟。
- * 硬件 SPI1 配置见 Core/Src/spi.c：Master / 2LINES / 16BIT / CPOL=0 /
- * CPHA=1Edge / NSS 软件 / 预分频 128（48MHz/128 = 375kHz）。
- * 切回位模拟只需要把这个宏改成 0。 */
-#define MAX14824_USE_HW_SPI 1u
+/* SPI1 配置见 Core/Src/spi.c：
+ * Master / 2LINES / 16BIT / CPOL=0 / CPHA=1Edge / NSS 软件 /
+ * 预分频 128（48MHz/128 = 375kHz）。
+ * PA5/6/7 必须保持 SPI1 复用功能，抢成 GPIO 会让外设失效。 */
 
 #define MAX14824_CS_LOW()   HAL_GPIO_WritePin(MAX_CS_PORT, MAX_CS_PIN, GPIO_PIN_RESET)
 #define MAX14824_CS_HIGH()  HAL_GPIO_WritePin(MAX_CS_PORT, MAX_CS_PIN, GPIO_PIN_SET)
@@ -39,69 +38,6 @@ static Max14824_Status_TypeDef Max14824_DelayUs(uint16_t us)
     return MAX_OK;
 }
 
-/* SPI 一帧 16 bit：rw | 0 | A3..A0 | R1 R0 | D7..D0
- *
- * 下面是 GPIO 位模拟的**兜底实现**，只在 MAX14824_USE_HW_SPI=0 时编译。
- * 参考工程记录过「本板 SPI1 读回全 0」，但 2026-11-28 实测硬件 SPI 正常
- * （Init 里回读 CQConfig 得到 0x50）。那个现象最可能是 PA5/6/7 被
- * SpiPinsToGpio() 抢成普通 GPIO 之后又去用硬件 SPI 造成的。
- * 时序照 iolink_bb.c 的 spi_xfer()：CPOL=0 CPHA=0，约 250kHz。
- */
-#if !MAX14824_USE_HW_SPI
-static void Max14824_BbSck(uint8_t high)
-{
-    HAL_GPIO_WritePin(SPI1_SCK_GPIO_Port, SPI1_SCK_Pin,
-                      (high != 0u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
-}
-
-static void Max14824_BbMosi(uint8_t high)
-{
-    HAL_GPIO_WritePin(SPI1_MOSI_GPIO_Port, SPI1_MOSI_Pin,
-                      (high != 0u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
-}
-
-/* 一次 8 bit 全双工。照参考固件 spi_xfer()：
- *   MOSI 摆好 -> delay 2us -> SCK 高 -> delay 2us -> 采 MISO -> SCK 低 -> delay 2us
- * SCK 高之后那个 delay 是关键，芯片要时间把数据推上 SDO。 */
-static uint8_t Max14824_BbXfer(uint8_t b)
-{
-    uint8_t r = 0u;
-    int8_t i;
-
-    for (i = 7; i >= 0; i--) {
-        Max14824_BbMosi((uint8_t)((b >> i) & 1u));
-        (void)Max14824_DelayUs(2u);
-        Max14824_BbSck(1u);
-        (void)Max14824_DelayUs(2u);
-        if (HAL_GPIO_ReadPin(SPI1_MISO_GPIO_Port, SPI1_MISO_Pin) != GPIO_PIN_RESET) {
-            r = (uint8_t)(r | (1u << i));
-        }
-        Max14824_BbSck(0u);
-        (void)Max14824_DelayUs(2u);
-    }
-    return r;
-}
-
-/* 把 SPI 引脚从复用功能改成普通 GPIO（上电做一次即可） */
-static void Max14824_SpiPinsToGpio(void)
-{
-    GPIO_InitTypeDef g = {0};
-
-    g.Mode  = GPIO_MODE_OUTPUT_PP;
-    g.Pull  = GPIO_NOPULL;
-    g.Speed = GPIO_SPEED_FREQ_HIGH;
-    g.Pin   = SPI1_SCK_Pin | SPI1_MOSI_Pin;
-    HAL_GPIO_Init(GPIOA, &g);
-
-    g.Mode = GPIO_MODE_INPUT;
-    g.Pull = GPIO_NOPULL;
-    g.Pin  = SPI1_MISO_Pin;
-    HAL_GPIO_Init(GPIOA, &g);
-
-    Max14824_BbSck(0u);
-    Max14824_BbMosi(1u);
-}
-#endif /* !MAX14824_USE_HW_SPI */
 
 static Max14824_Status_TypeDef Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t write,
                                        uint8_t data, uint8_t *out)
@@ -117,7 +53,7 @@ static Max14824_Status_TypeDef Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t w
     MAX14824_CS_LOW();
     (void)Max14824_DelayUs(3u);
 
-#if MAX14824_USE_HW_SPI
+    /* 16 bit 一次发完：命令字节 + 数据字节，中间不松 CS */
     {
         uint16_t txw = (uint16_t)(((uint16_t)cmd << 8) |
                                   (uint16_t)(write ? data : 0x00u));
@@ -130,10 +66,6 @@ static Max14824_Status_TypeDef Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t w
         }
         rx = (uint8_t)(rxw & 0xFFu);
     }
-#else
-    (void)Max14824_BbXfer(cmd);
-    rx = Max14824_BbXfer(write ? data : 0x00u);
-#endif
 
     (void)Max14824_DelayUs(3u);
     MAX14824_CS_HIGH();
@@ -239,14 +171,9 @@ Max14824_Status_TypeDef Max14824_Init(void)
 {
     Max14824_Status_TypeDef ret;
 
-#if MAX14824_USE_HW_SPI
-    /* 硬件 SPI：PA5/6/7 保持 SPI1 复用功能，不能再抢成 GPIO。
-     * MX_SPI1_Init() 已经在 main 里调过，这里只把 CS 拉高。 */
+    /* PA5/6/7 保持 SPI1 复用功能，MX_SPI1_Init() 已经在 main 里调过，
+     * 这里只把 CS 拉高 */
     MAX14824_CS_HIGH();
-#else
-    /* SPI 引脚改成 GPIO 位模拟 */
-    Max14824_SpiPinsToGpio();
-#endif
 
     ret = Max14824_WriteReg(MAX_REG_CQCONFIG,
                             (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_HISLEW));

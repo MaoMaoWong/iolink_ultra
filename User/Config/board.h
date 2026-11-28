@@ -13,7 +13,7 @@
  *  EXTI6         PB6        IRQ#(4)         低有效中断，下降沿
  *  USART3_TX     PB10       TXC(12)         UART 发送
  *  USART3_RX     PB11       RX(14)          UART 接收
- *  USART3_RTS    PB14       TXEN(13)        硬件 DE，驱动器使能
+ *  USART3_RTS    PB14       TXEN(13)        驱动器使能（软件控制，非硬件 DE）
  */
 
 #include "main.h"
@@ -21,15 +21,6 @@
 /* MAX14824 侧 */
 #define MAX_CS_PORT         SPI1_NSS_GPIO_Port
 #define MAX_CS_PIN          SPI1_NSS_Pin
-
-/* MAX14824 的 SPI 走 GPIO 位模拟（硬件 SPI1 在本板读回全 0，
- * 见参考实现 README）。CubeMX 只给 NSS 生成了宏，其余三个在这里补。 */
-#define SPI1_SCK_GPIO_Port  GPIOA
-#define SPI1_SCK_Pin        GPIO_PIN_5
-#define SPI1_MISO_GPIO_Port GPIOA
-#define SPI1_MISO_Pin       GPIO_PIN_6
-#define SPI1_MOSI_GPIO_Port GPIOA
-#define SPI1_MOSI_Pin       GPIO_PIN_7
 
 #define MAX_WUEN_PORT       WUEN_GPIO_Port
 #define MAX_WUEN_PIN        WUEN_Pin

@@ -225,8 +225,21 @@ static uint32_t s_seg_dt[IOLPHY_MAX_SEGS];
 static uint16_t s_seg_n;
 static uint32_t s_seg_total;
 
-/* 录一段边沿。window_us 内无新边沿就结束 */
-static uint16_t IolPhy_Capture(uint32_t window_us){
+/* 接收超时（us）。
+ *
+ * first_us  : 从开始抓到**第一个**边沿最多等多久 —— 设备正常会立刻应答，
+ *             这个值只在设备不吭声时被整段等掉。
+ * silence_us: 已经收到过边沿后，多久没有新边沿就认为帧结束。
+ *             一帧内最长的同电平连续段是「起始位 + 8 个 0 数据位 + 偶校验 0」
+ *             约 10 bit ≈ 260us，取 500us 留足余量。
+ *
+ * 之前这里是一个固定 20000us 的静默窗口，应答只有 1.2ms 却要干等 20ms，
+ * 整个事务被拖到 22ms（实测 CAN 只有 45Hz）。 */
+#define IOLPHY_RX_FIRST_US   2000u
+#define IOLPHY_RX_SILENCE_US 500u
+
+/* 录一段边沿 */
+static uint16_t IolPhy_Capture(uint32_t first_us,uint32_t silence_us){
     uint16_t i=0u;
     uint8_t last=IolPhy_LineBit();
     uint32_t t0=htim3.Instance->CNT;
@@ -246,7 +259,9 @@ static uint16_t IolPhy_Capture(uint32_t window_us){
             t0=now;
             last=v;
         }
-        if(dt>window_us){
+
+        /* 还没见到第一个边沿 -> 用 first_us；已见到 -> 用静默窗口 */
+        if(dt>((i==0u)?first_us:silence_us)){
             break;
         }
     }
@@ -387,7 +402,7 @@ IolPhy_Status_t IolPhy_TxStart(uint8_t *buf,uint16_t len){
     if(s_phy.rx_armed&&s_phy.rx_buf!=NULL){
         uint16_t n;
 
-        (void)IolPhy_Capture(20000u);
+        (void)IolPhy_Capture(IOLPHY_RX_FIRST_US,IOLPHY_RX_SILENCE_US);
         IolPhy_BuildSegs();
         n=IolPhy_Decode(s_phy.rx_buf,s_phy.rx_len);
 
@@ -437,7 +452,7 @@ IolPhy_Status_t IolPhy_RxStartNow(void){
     }
 
     s_phy.rx_armed=true;
-    (void)IolPhy_Capture(20000u);
+    (void)IolPhy_Capture(IOLPHY_RX_FIRST_US,IOLPHY_RX_SILENCE_US);
     IolPhy_BuildSegs();
     n=IolPhy_Decode(s_phy.rx_buf,s_phy.rx_len);
     s_phy.rx_armed=false;

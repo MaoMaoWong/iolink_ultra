@@ -1,0 +1,198 @@
+#include "iolink_isdu.h"
+#include "iolink_phy.h"
+#include "main.h"
+
+//ISDU 流控:Start=0x10,Idle_1=0x11,Abort=0x1F
+#define ISDU_FC_START 0x10u
+
+//ISDU I-Service:高半字节服务,低半字节 PDU 总字节数
+#define ISDU_SVC_WRITE8 0x14u
+#define ISDU_SVC_READ8 0x93u
+#define ISDU_SVC_WR_POS 0x52u
+#define ISDU_SVC_RD_POS 0xD0u
+#define ISDU_SVC_BUSY 0x01u
+
+#define ISDU_WRITE_POLL_MS 200u
+#define ISDU_READ_POLL_MS 100u
+#define ISDU_SEG_GAP_US 1000u
+
+//ISDU 是阻塞服务,只在主循环调用,不要放进 OnPd 回调
+static IL_Status_TypeDef ISDU_Begin(Master_TypeDef *m){
+    if(m==NULL){
+        return IL_ERR_PARAM;
+    }
+    if(m->state!=MASTER_STATE_OPERATE){
+        return IL_ERR_LINE;
+    }
+
+    //暂停周期读,清掉可能正在进行的那个事务
+    m->isdu_busy=true;
+    if(m->txn_active){
+        IolPhy_Abort();
+        m->txn_active=false;
+    }
+    m->ev_tx=false;
+    m->ev_rx=false;
+    m->ev_err=false;
+    return IL_OK;
+}
+
+static void ISDU_End(Master_TypeDef *m){
+    m->isdu_busy=false;
+    m->next_cycle_ms=HAL_GetTick()+m->cycle_ms;
+}
+
+//ISDU 段计数 0x01..0x0F,到 0x0F 后回 0x00
+static uint8_t ISDU_Count(uint8_t n){
+    return(uint8_t)(n&0x0Fu);
+}
+
+//每个 M-sequence 只传 1 个 PDU 字节,事务结束后保留旧工程的帧间等待
+static bool ISDU_WriteSeg(Master_TypeDef *m,uint8_t fc,uint8_t od){
+    bool ok=Master_Transact(m,IL_RW_WRITE,IL_CH_ISDU,fc,IL_MSEQ_2,od,3u);
+
+    IolPhy_DelayUs(ISDU_SEG_GAP_US);
+    return ok;
+}
+
+static bool ISDU_ReadSeg(Master_TypeDef *m,uint8_t fc,uint8_t *od){
+    bool ok=Master_Transact(m,IL_RW_READ,IL_CH_ISDU,fc,IL_MSEQ_2,0u,4u);
+
+    IolPhy_DelayUs(ISDU_SEG_GAP_US);
+    if(!ok){
+        return false;
+    }
+    if(od!=NULL){
+        *od=m->frame.od;
+    }
+    return true;
+}
+
+//轮询 Start,直到设备不再回 0x01
+static IL_Status_TypeDef ISDU_Poll(Master_TypeDef *m,uint8_t *service,uint32_t timeout_ms){
+    uint32_t start=HAL_GetTick();
+    uint8_t od;
+
+    while((uint32_t)(HAL_GetTick()-start)<timeout_ms){
+        if(ISDU_ReadSeg(m,ISDU_FC_START,&od)){
+            if(od!=ISDU_SVC_BUSY){
+                *service=od;
+                return IL_OK;
+            }
+        }
+    }
+    return IL_ERR_TIMEOUT;
+}
+
+static IL_Status_TypeDef ISDU_Write8Body(Master_TypeDef *m,uint8_t index,uint8_t data){
+    uint8_t rsp;
+    uint8_t chkpdu;
+
+    //CHKPDU=Service^Index^Data,不带 0x52 种子
+    chkpdu=(uint8_t)(ISDU_SVC_WRITE8^index^data);
+
+    //Start -> 0x01 Index -> 0x02 Data -> 0x03 CHKPDU
+    if(!ISDU_WriteSeg(m,ISDU_FC_START,ISDU_SVC_WRITE8)||
+       !ISDU_WriteSeg(m,ISDU_Count(1u),index)||
+       !ISDU_WriteSeg(m,ISDU_Count(2u),data)||
+       !ISDU_WriteSeg(m,ISDU_Count(3u),chkpdu)){
+        return IL_ERR_TIMEOUT;
+    }
+
+    if(ISDU_Poll(m,&rsp,ISDU_WRITE_POLL_MS)!=IL_OK){
+        return IL_ERR_TIMEOUT;
+    }
+    if(rsp!=ISDU_SVC_WR_POS){
+        return IL_ERR_DEVICE;
+    }
+
+    //正应答 PDU=0x52+CHKPDU,CHKPDU 也是 0x52
+    if(!ISDU_ReadSeg(m,ISDU_Count(1u),&rsp)||rsp!=ISDU_SVC_WR_POS){
+        return IL_ERR_DEVICE;
+    }
+    return IL_OK;
+}
+
+static IL_Status_TypeDef ISDU_ReadBody(Master_TypeDef *m,uint8_t index,uint8_t *buf,uint8_t cap,uint8_t *out_len){
+    uint8_t rsp;
+    uint8_t len;
+    uint8_t chkpdu;
+    uint8_t sum;
+    uint8_t i;
+
+    //读请求 PDU=Service^Index^CHKPDU
+    chkpdu=(uint8_t)(ISDU_SVC_READ8^index);
+
+    //Start -> 0x01 Index -> 0x02 CHKPDU
+    if(!ISDU_WriteSeg(m,ISDU_FC_START,ISDU_SVC_READ8)||
+       !ISDU_WriteSeg(m,ISDU_Count(1u),index)||
+       !ISDU_WriteSeg(m,ISDU_Count(2u),chkpdu)){
+        return IL_ERR_TIMEOUT;
+    }
+
+    if(ISDU_Poll(m,&rsp,ISDU_READ_POLL_MS)!=IL_OK){
+        return IL_ERR_TIMEOUT;
+    }
+    if((rsp&0xF0u)!=ISDU_SVC_RD_POS){
+        return IL_ERR_DEVICE;
+    }
+
+    //低半字节=Service+Data+CHKPDU 的总字节数
+    if((rsp&0x0Fu)==0x0Fu){
+        return IL_ERR_FRAME; //扩展长度,暂不支持
+    }
+    if((rsp&0x0Fu)<3u){
+        return IL_ERR_FRAME;
+    }
+
+    len=(uint8_t)((rsp&0x0Fu)-2u);
+    if(len>cap){
+        return IL_ERR_PARAM;
+    }
+
+    sum=rsp;
+    for(i=0u;i<len;i++){
+        if(!ISDU_ReadSeg(m,ISDU_Count((uint8_t)(i+1u)),&buf[i])){
+            return IL_ERR_TIMEOUT;
+        }
+        sum^=buf[i];
+    }
+
+    if(!ISDU_ReadSeg(m,ISDU_Count((uint8_t)(len+1u)),&chkpdu)){
+        return IL_ERR_TIMEOUT;
+    }
+    if((uint8_t)(sum^chkpdu)!=0u){
+        return IL_ERR_CHECKSUM;
+    }
+
+    *out_len=len;
+    return IL_OK;
+}
+
+IL_Status_TypeDef ISDU_Write8(Master_TypeDef *m,uint8_t index,uint8_t data){
+    IL_Status_TypeDef st;
+
+    st=ISDU_Begin(m);
+    if(st!=IL_OK){
+        return st;
+    }
+    st=ISDU_Write8Body(m,index,data);
+    ISDU_End(m);
+    return st;
+}
+
+IL_Status_TypeDef ISDU_Read(Master_TypeDef *m,uint8_t index,uint8_t *buf,uint8_t cap,uint8_t *out_len){
+    IL_Status_TypeDef st;
+
+    if(buf==NULL||out_len==NULL||cap==0u){
+        return IL_ERR_PARAM;
+    }
+
+    st=ISDU_Begin(m);
+    if(st!=IL_OK){
+        return st;
+    }
+    st=ISDU_ReadBody(m,index,buf,cap,out_len);
+    ISDU_End(m);
+    return st;
+}

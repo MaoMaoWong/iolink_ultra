@@ -1,0 +1,12 @@
+#ifndef IL_CKS_H
+#define IL_CKS_H
+
+#include <stdint.h>
+
+//8bit -> 6bit 折叠
+uint8_t IL_Cks6(uint8_t x);
+
+//对一段字节做异或后折叠,种子 0x52
+uint8_t IL_Cks6Octets(const uint8_t *octets,uint8_t count);
+
+#endif

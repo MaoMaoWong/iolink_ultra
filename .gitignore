@@ -1,0 +1,37 @@
+# Keil MDK 编译产物
+MDK-ARM/iolink_ultra/
+MDK-ARM/*.log
+MDK-ARM/*.lst
+MDK-ARM/*.map
+MDK-ARM/*.dep
+MDK-ARM/*.crf
+MDK-ARM/*.o
+MDK-ARM/*.d
+MDK-ARM/*.axf
+MDK-ARM/*.hex
+MDK-ARM/*.bin
+MDK-ARM/*.sct
+MDK-ARM/*.lnp
+MDK-ARM/*.htm
+MDK-ARM/*.build_log.htm
+MDK-ARM/*.__i
+MDK-ARM/JLinkLog.txt
+
+# Keil 用户界面状态（每台机器不同，不必共享）
+MDK-ARM/*.uvguix.*
+MDK-ARM/*.uvoptx
+
+# 调试/临时脚本
+*.pyc
+__pycache__/
+follow.py
+
+# 编辑器本地状态
+MDK-ARM/.vscode/keil-assistant.log
+MDK-ARM/.vscode/uv4.log
+MDK-ARM/.vscode/uv4.log.lock
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store

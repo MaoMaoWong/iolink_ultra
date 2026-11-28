@@ -1,0 +1,347 @@
+#include "iolink_master.h"
+#include "iolink_phy.h"
+#include "iolink_config.h"
+#include "max14824.h"
+#include "board.h"
+#include "main.h"
+
+#include <string.h>
+
+/* ---------------- 事件 ---------------- */
+static void Master_EventCallback(void *user,IolPhy_Event_TypeDef event,uint16_t arg){
+    Master_TypeDef *m=(Master_TypeDef*)user;
+
+    switch(event){
+        case IOLPHY_EVENT_TX_DONE:
+            m->ev_tx=true;
+        break;
+        case IOLPHY_EVENT_RX_DONE:
+            m->ev_rx=true;
+            m->ev_rx_len=arg;
+        break;
+        case IOLPHY_EVENT_RX_ERROR:
+            m->ev_err=true;
+            m->ev_err_bits=arg;
+        break;
+        default:
+        break;
+    }
+}
+
+static bool Master_WaitTx(Master_TypeDef *m,uint32_t timeout_ms){
+    uint32_t start=HAL_GetTick();
+
+    while(!m->ev_tx){
+        if((uint32_t)(HAL_GetTick()-start)>timeout_ms){
+            return false;
+        }
+    }
+    m->ev_tx=false;
+    return true;
+}
+
+static bool Master_WaitRx(Master_TypeDef *m,uint32_t timeout_ms){
+    uint32_t start=HAL_GetTick();
+
+    while(!m->ev_rx&&!m->ev_err){
+        if((uint32_t)(HAL_GetTick()-start)>timeout_ms){
+            return false;
+        }
+    }
+    if(m->ev_err){
+        m->ev_rx=false;
+        return false;
+    }
+    m->ev_rx=false;
+    return true;
+}
+
+static void Master_ClearEvents(Master_TypeDef *m){
+    m->ev_tx=false;
+    m->ev_rx=false;
+    m->ev_err=false;
+}
+
+/* ---------------- 同步事务 ---------------- */
+bool Master_Transact(Master_TypeDef *m,IL_RW_TypeDef rw,IL_Channel_TypeDef channel,uint8_t address,IL_Mseq_TypeDef mseq,uint8_t od,uint16_t expect){
+    IL_Frame_TypeDef *f=&m->frame;
+    size_t n;
+
+    if(m==NULL){
+        return false;
+    }
+
+    f->rw=rw;
+    f->channel=channel;
+    f->mseq=mseq;
+    f->address=address;
+    f->od=od;
+
+    n=IL_Frame_BuildReq(f,m->tx_buf,sizeof(m->tx_buf));
+    if(n==0u){
+        return false;
+    }
+
+    Master_ClearEvents(m);
+
+    if(IolPhy_RxArm(m->rx_buf,expect)!=IOLPHY_OK){
+        return false;
+    }
+    if(IolPhy_TxStart(m->tx_buf,(uint16_t)n)!=IOLPHY_OK){
+        IolPhy_Abort();
+        return false;
+    }
+    if(!Master_WaitTx(m,IOL_TX_TIMEOUT_MS)){
+        IolPhy_Abort();
+        return false;
+    }
+    if(!Master_WaitRx(m,IOL_RX_TIMEOUT_MS)){
+        IolPhy_Abort();
+        return false;
+    }
+    if(IL_Frame_ParseRsp(f,m->rx_buf,m->ev_rx_len)!=IL_OK){
+        return false;
+    }
+    return true;
+}
+
+/* 只发不收：唤醒时用，发送本身已改成位模拟 */
+static bool Master_SendOnly(Master_TypeDef *m,uint8_t *buf,uint8_t len){
+    m->ev_tx=false;
+    if(IolPhy_TxStart(buf,len)!=IOLPHY_OK){
+        return false;
+    }
+    if(!Master_WaitTx(m,IOL_TX_TIMEOUT_MS)){
+        IolPhy_Abort();
+        return false;
+    }
+    return true;
+}
+
+/* ---------------- 唤醒 / 建链 ----------------
+ * 严格照搬参考固件 iolink_bb.c 的 main() 循环体（已在本板验证读到 0x17 0x1B）：
+ *
+ *   m14_write(1, 0x50);               <- CQConfig = C/Q_PP|HiSlew
+ *   txen(1); txc(1); delay_us(100);   <- TXEN=1, TXC 空闲高
+ *   WUEN 高 2ms; WUEN 低 400us;        <- 唤醒脉冲
+ *   tx_byte(0xA2); tx_byte(0x00);     <- MC + CKT(0x00)
+ *   txen(0);                          <- 释放总线
+ *   capture(20000);                   <- 收应答
+ */
+static bool Master_Wakeup(Master_TypeDef *m){
+    uint8_t wake[2]={0xA2u,0x00u};
+
+    /* 1. 速率 */
+    if(IolPhy_SetBaud(IOL_BAUD_COM2)!=IOLPHY_OK){
+        return false;
+    }
+
+    /* 2. CQConfig = 0x50，TXEN=1，TXC=1（= C/Q 低），照参考固件唤醒时的电平 */
+    (void)Max14824_WriteReg(MAX_REG_CQCONFIG,
+                            (uint8_t)(MAX_CQ_PUSHPULL|MAX_CQ_HISLEW));
+    HAL_GPIO_WritePin(IOL_TX_PORT,IOL_TX_PIN,GPIO_PIN_SET);
+    HAL_GPIO_WritePin(IOL_DE_PORT,IOL_DE_PIN,GPIO_PIN_SET);
+    IolPhy_DelayUs(100u);
+
+    /* 3. WUEN 高 2ms -> 低，参考固件就这么做 */
+    HAL_GPIO_WritePin(MAX_WUEN_PORT,MAX_WUEN_PIN,GPIO_PIN_SET);
+    IolPhy_DelayUs(2000u);
+    HAL_GPIO_WritePin(MAX_WUEN_PORT,MAX_WUEN_PIN,GPIO_PIN_RESET);
+    IolPhy_DelayUs(400u);
+
+    /* 参考固件在这里读了一次 Status（约 100us SPI 事务），
+     * 给设备时间从唤醒脉冲切换到接收模式。不加这个延迟设备来不及响应。 */
+    {
+        uint8_t st=0u;
+        (void)Max14824_ReadReg(MAX_REG_STATUS,&st);
+    }
+
+    /* 4. 发 MC + CKT，TxStart 内部同步收 OD + CKS */
+    m->frame.rw=IL_RW_READ;
+    m->frame.channel=IL_CH_PAGE;
+    m->frame.mseq=IL_MSEQ_0;
+    m->frame.address=0x02u;
+    m->frame.od=0u;
+
+    Master_ClearEvents(m);
+    if(IolPhy_RxArm(m->rx_buf,2u)!=IOLPHY_OK){
+        return false;
+    }
+    if(!Master_SendOnly(m,wake,2u)){
+        return false;
+    }
+    if(!Master_WaitRx(m,IOL_RX_TIMEOUT_MS)){
+        IolPhy_Abort();
+        return false;
+    }
+
+    if(IL_Frame_ParseRsp(&m->frame,m->rx_buf,m->ev_rx_len)!=IL_OK){
+        return false;
+    }
+
+    return true;
+}
+
+/* ---------------- 状态 ---------------- */
+static void Master_SetState(Master_TypeDef *m,Master_State_TypeDef state){
+    if(m->state==state){
+        return;
+    }
+    m->state=state;
+    if(m->cb.OnState!=NULL){
+        m->cb.OnState(m->user,state);
+    }
+}
+
+/* 失败则重试,到阈值就断链 */
+static void Master_TxnFailed(Master_TypeDef *m,uint32_t now_ms){
+    m->txn_active=false;
+    IolPhy_Abort();
+    Master_ClearEvents(m);
+
+    if(m->retries<m->max_retries){
+        m->retries++;
+        m->next_cycle_ms=now_ms+2u;
+        return;
+    }
+
+    m->retries=0u;
+    if(m->err_count<0xFFFFu){
+        m->err_count++;
+    }
+    if(m->err_count>=m->error_threshold){
+        Master_SetState(m,MASTER_STATE_LINK_LOST);
+    }
+    m->next_cycle_ms=now_ms+m->cycle_ms;
+}
+
+/* ---------------- 周期读 ---------------- */
+static bool Master_StartRead(Master_TypeDef *m){
+    IL_Frame_TypeDef *f=&m->frame;
+    size_t n;
+
+    f->rw=IL_RW_READ;
+    f->channel=IL_CH_ISDU;
+    f->mseq=IL_MSEQ_2;
+    f->address=0x11u;
+    f->od=0u;
+
+    n=IL_Frame_BuildReq(f,m->tx_buf,sizeof(m->tx_buf));
+    if(n==0u){
+        return false;
+    }
+
+    Master_ClearEvents(m);
+
+    if(IolPhy_RxArm(m->rx_buf,4u)!=IOLPHY_OK){
+        return false;
+    }
+    if(IolPhy_TxStart(m->tx_buf,(uint16_t)n)!=IOLPHY_OK){
+        IolPhy_Abort();
+        return false;
+    }
+    return true;
+}
+
+/* ---------------- 公开接口 ---------------- */
+bool Master_Init(Master_TypeDef *m,uint16_t cycle_ms,const Master_Callbacks_TypeDef *cb,void *user){
+    if(m==NULL){
+        return false;
+    }
+
+    memset(m,0,sizeof(*m));
+    m->cycle_ms=(cycle_ms==0u)?IOL_CYCLE_MS:cycle_ms;
+    m->max_retries=IOL_MAX_RETRIES;
+    m->error_threshold=IOL_ERROR_THRESHOLD;
+    m->state=MASTER_STATE_OFF;
+    m->user=user;
+    if(cb!=NULL){
+        m->cb=*cb;
+    }
+
+    IolPhy_SetEventCallback(Master_EventCallback,m);
+
+    if(!Master_Wakeup(m)){
+        IolPhy_Abort();
+        Master_SetState(m,MASTER_STATE_LINK_LOST);
+        return false;
+    }
+
+    m->next_cycle_ms=HAL_GetTick()+m->cycle_ms;
+    Master_SetState(m,MASTER_STATE_OPERATE);
+    return true;
+}
+
+void Master_Process(Master_TypeDef *m,uint32_t now_ms){
+    if(m==NULL||m->state!=MASTER_STATE_OPERATE||m->isdu_busy){
+        return;
+    }
+
+    if(m->txn_active){
+        if(m->ev_err){
+            m->ev_err=false;
+            Master_TxnFailed(m,now_ms);
+        }else if(m->ev_rx){
+            m->ev_rx=false;
+            m->txn_active=false;
+
+            if(IL_Frame_ParseRsp(&m->frame,m->rx_buf,m->ev_rx_len)==IL_OK){
+                m->pd[0]=m->frame.pd[0];
+                m->pd[1]=m->frame.pd[1];
+                m->pd_valid=m->frame.pd_valid;
+                m->retries=0u;
+                m->err_count=0u;
+                if(m->cb.OnPd!=NULL){
+                    m->cb.OnPd(m->user,m->pd,2u,m->pd_valid);
+                }
+            }else{
+                Master_TxnFailed(m,now_ms);
+            }
+            m->next_cycle_ms=now_ms+m->cycle_ms;
+        }else if((int32_t)(now_ms-m->deadline_ms)>=0){
+            Master_TxnFailed(m,now_ms);
+        }
+        return;
+    }
+
+    if((int32_t)(now_ms-m->next_cycle_ms)>=0){
+        if(Master_StartRead(m)){
+            m->txn_active=true;
+            m->deadline_ms=now_ms+IOL_TXN_DEADLINE_MS;
+        }else{
+            Master_TxnFailed(m,now_ms);
+        }
+    }
+}
+
+bool Master_Recover(Master_TypeDef *m){
+    if(m==NULL){
+        return false;
+    }
+
+    /* 先发 fallback,设备可能已经在监听 */
+    (void)Master_Transact(m,IL_RW_WRITE,IL_CH_PAGE,0x00u,IL_MSEQ_0,0x5Au,1u);
+    HAL_Delay(10u);
+
+    if(!Master_Wakeup(m)){
+        IolPhy_Abort();
+        return false;
+    }
+
+    m->retries=0u;
+    m->err_count=0u;
+    m->txn_active=false;
+    m->next_cycle_ms=HAL_GetTick()+m->cycle_ms;
+    Master_SetState(m,MASTER_STATE_OPERATE);
+    return true;
+}
+
+void Master_Stop(Master_TypeDef *m){
+    if(m==NULL){
+        return;
+    }
+    IolPhy_Abort();
+    m->txn_active=false;
+    m->isdu_busy=false;
+    Master_SetState(m,MASTER_STATE_OFF);
+}

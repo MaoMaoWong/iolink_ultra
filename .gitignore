@@ -26,6 +26,9 @@ MDK-ARM/*.uvoptx
 __pycache__/
 follow.py
 
+# 稳定度测试产生的数据（per_sec.csv 等），只保留脚本
+tools/results/
+
 # 本机工具状态（embeddedskills 的 CAN/编译配置、日志）
 .embeddedskills/
 

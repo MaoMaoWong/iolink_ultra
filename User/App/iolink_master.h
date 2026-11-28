@@ -11,6 +11,27 @@
 
 #include "il_frame.h"
 
+/* 周期统计：相邻两次成功出帧的间隔分布。
+ * 时间是 TIM3 的 1MHz 计数，正常周期约 4ms（HAL tick 1ms 粒度所致）。
+ * 每档 MASTER_STAT_BUCKET_US 微秒，超过上限并入最后一档。 */
+#define MASTER_STAT_BUCKET_US 100u
+#define MASTER_STAT_BUCKETS   64u
+
+typedef struct{
+    uint32_t cycle_cnt;      /* 已记录的间隔数（= 成功出帧数 - 1） */
+    uint32_t cycle_sum_us;   /* 间隔总和，除以 cycle_cnt 得均值 */
+    uint16_t cycle_min_us;   /* 最小间隔，重置后为 0xFFFF */
+    uint16_t cycle_max_us;   /* 最大间隔 */
+    uint32_t fail_cnt;       /* 事务失败次数（重试用尽才计一次） */
+    uint32_t retry_cnt;      /* 重试次数 */
+    uint16_t hist[MASTER_STAT_BUCKETS];
+}Master_Stats_TypeDef;
+
+extern volatile Master_Stats_TypeDef g_master_stats;
+
+/* 清零统计（测试前调用）。会重置间隔基准，下一次出帧不产生间隔样本 */
+void Master_StatsReset(void);
+
 typedef enum{
     MASTER_STATE_OFF=0,
     MASTER_STATE_OPERATE,

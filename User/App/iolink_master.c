@@ -4,8 +4,58 @@
 #include "max14824.h"
 #include "board.h"
 #include "main.h"
+#include "tim.h"
 
 #include <string.h>
+
+/* ==================== 运行统计 ====================
+ * 记录相邻两次成功出帧的间隔，用于判断帧节奏是否稳定。
+ * 不依赖任何外部工具，读内存就能拿到分布。
+ *
+ * 时间是 TIM3 的 1MHz 计数（16 位，65.5ms 回绕），正常周期约 4ms。 */
+volatile Master_Stats_TypeDef g_master_stats;
+static uint16_t s_stat_last;
+static uint8_t s_stat_have;
+
+static void Master_StatsMark(void){
+    uint16_t now=(uint16_t)htim3.Instance->CNT;
+
+    if(s_stat_have!=0u){
+        uint16_t dt=(uint16_t)(now-s_stat_last);
+        uint16_t b;
+
+        g_master_stats.cycle_cnt++;
+        g_master_stats.cycle_sum_us+=dt;
+        if(dt<g_master_stats.cycle_min_us){
+            g_master_stats.cycle_min_us=dt;
+        }
+        if(dt>g_master_stats.cycle_max_us){
+            g_master_stats.cycle_max_us=dt;
+        }
+        b=(uint16_t)(dt/MASTER_STAT_BUCKET_US);
+        if(b>=MASTER_STAT_BUCKETS){
+            b=(uint16_t)(MASTER_STAT_BUCKETS-1u);   /* 超上限并入最后一档 */
+        }
+        g_master_stats.hist[b]++;
+    }
+    s_stat_last=now;
+    s_stat_have=1u;
+}
+
+void Master_StatsReset(void){
+    uint16_t i;
+
+    g_master_stats.cycle_cnt=0u;
+    g_master_stats.cycle_sum_us=0u;
+    g_master_stats.cycle_min_us=0xFFFFu;
+    g_master_stats.cycle_max_us=0u;
+    g_master_stats.fail_cnt=0u;
+    g_master_stats.retry_cnt=0u;
+    for(i=0u;i<MASTER_STAT_BUCKETS;i++){
+        g_master_stats.hist[i]=0u;
+    }
+    s_stat_have=0u;
+}
 
 /* ==================== 事件 ==================== */
 static void Master_EventCallback(void *user,IolPhy_Event_TypeDef event,uint16_t arg){
@@ -207,9 +257,12 @@ static void Master_TxnFailed(Master_TypeDef *m,uint32_t now_ms){
 
     if(m->retries<m->max_retries){
         m->retries++;
+        g_master_stats.retry_cnt++;
         m->next_cycle_ms=now_ms+2u;
         return;
     }
+
+    g_master_stats.fail_cnt++;
 
     m->retries=0u;
     if(m->err_count<0xFFFFu){
@@ -264,6 +317,7 @@ bool Master_Init(Master_TypeDef *m,uint16_t cycle_ms,const Master_Callbacks_Type
     }
 
     memset(m,0,sizeof(*m));
+    Master_StatsReset();      /* cycle_min_us 初值是 0xFFFF，必须显式初始化 */
     m->cycle_ms=(cycle_ms==0u)?IOL_CYCLE_MS:cycle_ms;
     m->max_retries=IOL_MAX_RETRIES;
     m->error_threshold=IOL_ERROR_THRESHOLD;
@@ -312,6 +366,7 @@ void Master_Process(Master_TypeDef *m,uint32_t now_ms){
                 m->pd_valid=m->frame.pd_valid;
                 m->retries=0u;
                 m->err_count=0u;
+                Master_StatsMark();
                 if(m->cb.OnPd!=NULL){
                     m->cb.OnPd(m->user,m->pd,len,m->pd_valid);
                 }

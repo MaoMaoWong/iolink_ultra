@@ -8,7 +8,13 @@
 
 //板上A0~A3接地,设备地址0x00
 #define MAX14824_DEV_DEFAULT (0x00u)
-#define MAX14824_SPI_TIMEOUT (2u)  
+#define MAX14824_SPI_TIMEOUT (2u)
+
+/* 1 = 用硬件 SPI1（16 bit 一帧），0 = GPIO 位模拟。
+ * 硬件 SPI1 配置见 Core/Src/spi.c：Master / 2LINES / 16BIT / CPOL=0 /
+ * CPHA=1Edge / NSS 软件 / 预分频 128（48MHz/128 = 375kHz）。
+ * 切回位模拟只需要把这个宏改成 0。 */
+#define MAX14824_USE_HW_SPI 1u
 
 #define MAX14824_CS_LOW()   HAL_GPIO_WritePin(MAX_CS_PORT, MAX_CS_PIN, GPIO_PIN_RESET)
 #define MAX14824_CS_HIGH()  HAL_GPIO_WritePin(MAX_CS_PORT, MAX_CS_PIN, GPIO_PIN_SET)
@@ -22,7 +28,6 @@ static volatile uint8_t s_irq_flag;
 static Max14824_Status_t Max14824_DelayUs(uint16_t us);
 static Max14824_Status_t Max14824_Xfer(uint8_t dev,uint8_t reg,uint8_t write,uint8_t data,uint8_t *out);
 static Max14824_Status_t Max14824_ModifyMode(uint8_t dev,uint8_t set,uint8_t clr);
-static Max14824_Status_t Max14824_SetWuen(uint8_t level);
 
 /* TIM3 已经配成 1MHz 自由计数，CNT 就是微秒 */
 static Max14824_Status_t Max14824_DelayUs(uint16_t us)
@@ -36,11 +41,13 @@ static Max14824_Status_t Max14824_DelayUs(uint16_t us)
 
 /* SPI 一帧 16 bit：rw | 0 | A3..A0 | R1 R0 | D7..D0
  *
- * 用 GPIO 位模拟，不用硬件 SPI1。
- * 原因见参考实现 README：这块板的 SPI1（PA4-PA7）读回全 0，
- * 换成 GPIO 位模拟后立即正常，硬件组已经用这个方案验证通过。
+ * 下面是 GPIO 位模拟的**兜底实现**，只在 MAX14824_USE_HW_SPI=0 时编译。
+ * 参考工程记录过「本板 SPI1 读回全 0」，但 2026-11-28 实测硬件 SPI 正常
+ * （Init 里回读 CQConfig 得到 0x50）。那个现象最可能是 PA5/6/7 被
+ * SpiPinsToGpio() 抢成普通 GPIO 之后又去用硬件 SPI 造成的。
  * 时序照 iolink_bb.c 的 spi_xfer()：CPOL=0 CPHA=0，约 250kHz。
  */
+#if !MAX14824_USE_HW_SPI
 static void Max14824_BbSck(uint8_t high)
 {
     HAL_GPIO_WritePin(SPI1_SCK_GPIO_Port, SPI1_SCK_Pin,
@@ -94,6 +101,7 @@ static void Max14824_SpiPinsToGpio(void)
     Max14824_BbSck(0u);
     Max14824_BbMosi(1u);
 }
+#endif /* !MAX14824_USE_HW_SPI */
 
 static Max14824_Status_t Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t write,
                                        uint8_t data, uint8_t *out)
@@ -109,8 +117,23 @@ static Max14824_Status_t Max14824_Xfer(uint8_t dev, uint8_t reg, uint8_t write,
     MAX14824_CS_LOW();
     (void)Max14824_DelayUs(3u);
 
+#if MAX14824_USE_HW_SPI
+    {
+        uint16_t txw = (uint16_t)(((uint16_t)cmd << 8) |
+                                  (uint16_t)(write ? data : 0x00u));
+        uint16_t rxw = 0xFFFFu;
+
+        if (HAL_SPI_TransmitReceive(&hspi1, (uint8_t *)&txw, (uint8_t *)&rxw,
+                                    1u, MAX14824_SPI_TIMEOUT) != HAL_OK) {
+            MAX14824_CS_HIGH();
+            return MAX_ERR_SPI;
+        }
+        rx = (uint8_t)(rxw & 0xFFu);
+    }
+#else
     (void)Max14824_BbXfer(cmd);
     rx = Max14824_BbXfer(write ? data : 0x00u);
+#endif
 
     (void)Max14824_DelayUs(3u);
     MAX14824_CS_HIGH();
@@ -134,13 +157,6 @@ static Max14824_Status_t Max14824_ModifyMode(uint8_t dev, uint8_t set, uint8_t c
     }
     mode = (uint8_t)((mode | set) & (uint8_t)~clr);
     return Max14824_Xfer(dev, MAX_REG_MODE, 1u, mode, NULL);
-}
-
-static Max14824_Status_t Max14824_SetWuen(uint8_t level)
-{
-    HAL_GPIO_WritePin(MAX_WUEN_PORT, MAX_WUEN_PIN,
-                      (level != 0u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
-    return MAX_OK;
 }
 
 /* ---------------- 寄存器读写 ---------------- */
@@ -223,13 +239,34 @@ Max14824_Status_t Max14824_Init(void)
 {
     Max14824_Status_t ret;
 
-    /* SPI 引脚改成 GPIO 位模拟（硬件 SPI1 本板不可靠） */
+#if MAX14824_USE_HW_SPI
+    /* 硬件 SPI：PA5/6/7 保持 SPI1 复用功能，不能再抢成 GPIO。
+     * MX_SPI1_Init() 已经在 main 里调过，这里只把 CS 拉高。 */
+    MAX14824_CS_HIGH();
+#else
+    /* SPI 引脚改成 GPIO 位模拟 */
     Max14824_SpiPinsToGpio();
+#endif
 
     ret = Max14824_WriteReg(MAX_REG_CQCONFIG,
                             (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_HISLEW));
     if (ret != MAX_OK) {
         return ret;
+    }
+
+    /* 回读自检：读不回刚写进去的值就说明 SPI 链路是死的（引脚没配成复用、
+     * 片选没接、MISO 断线……），早报出来比后面位宽标定跑偏好查得多。 */
+    {
+        uint8_t rb = 0u;
+        const uint8_t want = (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_HISLEW);
+
+        ret = Max14824_ReadReg(MAX_REG_CQCONFIG, &rb);
+        if (ret != MAX_OK) {
+            return ret;
+        }
+        if (rb != want) {
+            return MAX_ERR_SPI;
+        }
     }
 
     (void)Max14824_DelayUs(200u);

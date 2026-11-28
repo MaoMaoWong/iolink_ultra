@@ -2,16 +2,30 @@
 #include "board.h"
 #include "max14824.h"
 #include "tim.h"
+#include "usart.h"
 
 #include <stddef.h>
 
-/* 位模拟收发。
- * 本板实测（与参考固件一致）：
- *   C/Q = TXC   （同相）      空闲高，起始位低 —— 标准 UART
- *   RX  = C/Q   （同相）      PB11 高 = C/Q 高，不需要取反
+/* C/Q 线收发。
+ *
+ * 两种实现，用 IOLPHY_USE_HW_USART 切换：
+ *   1 = 硬件 USART3（9bit + 偶校验 = 8E1，38.4k），GPIO 位模拟作兜底
+ *   0 = 纯 GPIO 位模拟
+ *
+ * 极性（两种实现一致，本板实测）：
+ *   C/Q = TXC（同相）   空闲高，起始位低 —— 标准 UART
+ *   RX  = C/Q（同相）   PB11 高 = C/Q 高，不需要取反
  *   TXEN 高 = 驱动器接管总线，低 = 释放
- * 所以收发都用 GPIO 位模拟，PB10/PB14 上电后一直是普通输出，
- * 中间不再切换复用功能，避免 TXC 上出现毛刺。 */
+ *
+ * TXEN(PB14) 两种模式都由软件控制，不用 USART 自带的硬件 DE：
+ * 硬件 DE 的 DEAT 只有几个采样周期（38400 下约 8us），
+ * 驱动器可能来不及在起始位之前打开，会削掉起始位。 */
+#define IOLPHY_USE_HW_USART 1u
+
+#if IOLPHY_USE_HW_USART
+#define IOLPHY_TX_TIMEOUT_MS      5u
+#define IOLPHY_RX_BYTE_TIMEOUT_MS 2u
+#endif
 
 static struct{
     uint8_t *rx_buf;
@@ -31,7 +45,9 @@ static void IolPhy_Emit(IolPhy_Event_TypeDef event,uint16_t arg){
     }
 }
 
+#if !IOLPHY_USE_HW_USART
 static void IolPhy_TxBit(uint8_t level);
+#endif
 
 void IolPhy_DelayUs(uint32_t us){
     uint32_t t0=htim3.Instance->CNT;
@@ -70,6 +86,7 @@ void IolPhy_DePinToGpio(void){
     HAL_GPIO_WritePin(IOL_DE_PORT,IOL_DE_PIN,GPIO_PIN_RESET);
 }
 
+#if !IOLPHY_USE_HW_USART
 /* 位宽标定：反复量一个字节（11 位）的实际耗时，
  * 调整 bit_delay_us 直到每位周期逼近标称位宽（1e6/baud）。
  * GPIO 写入 + 循环开销都被自动补偿掉。
@@ -107,9 +124,9 @@ static void IolPhy_CalibrateBit(void){
     }
 }
 
-/* 只记波特率，不再动 USART3。
- * 收发全走 GPIO，USART3 只是占着 PB10/PB11/PB14 的复用功能，
- * 把引脚抢回来之后硬件外设不参与任何时序。 */
+#endif /* !IOLPHY_USE_HW_USART */
+
+/* 设置速率。硬件模式改 USART3 的波特率，位模拟模式只记位宽并标定发送延时。 */
 IolPhy_Status_TypeDef IolPhy_SetBaud(uint32_t baud){
     if(baud==0u){
         return IOLPHY_ERR_PARAM;
@@ -121,10 +138,20 @@ IolPhy_Status_TypeDef IolPhy_SetBaud(uint32_t baud){
 
     /* 11 位（8E1）-> 1e6/baud 微秒，四舍五入 */
     s_phy.bit_us=(uint16_t)((1000000u+(baud/2u))/baud);
-    s_phy.baud=baud;
 
+#if IOLPHY_USE_HW_USART
+    if(baud!=s_phy.baud){
+        huart3.Init.BaudRate=baud;
+        if(HAL_UART_Init(&huart3)!=HAL_OK){
+            return IOLPHY_ERR_HAL;
+        }
+    }
+#else
     /* 换速率后重新标定发送延时 */
     IolPhy_CalibrateBit();
+#endif
+
+    s_phy.baud=baud;
     return IOLPHY_OK;
 }
 
@@ -134,18 +161,27 @@ void IolPhy_Init(void){
     s_phy.rx_armed=false;
     s_phy.tx_busy=false;
     s_phy.bit_us=26u;           /* 标称位宽（解码用） */
-    s_phy.bit_delay_us=24u;     /* 发送延时初值，下面标定收敛 */
+    s_phy.bit_delay_us=24u;     /* 位模拟发送延时初值 */
+    s_phy.baud=0u;              /* 强制 SetBaud 下发一次配置 */
     s_phy.cb=NULL;
     s_phy.user=NULL;
 
+#if IOLPHY_USE_HW_USART
+    /* PB10(TXC) / PB11(RX) 保持 USART3 复用功能，不要再抢；
+     * 只把 TXEN(PB14) 拿回普通输出，同时关掉 USART 自带的硬件 DE，
+     * 免得外设和软件同时驱动这个脚。 */
+    huart3.Instance->CR3 &= (uint16_t)~USART_CR3_DEM;
+    IolPhy_DePinToGpio();
+#else
     /* 把 TXC / TXEN 从 USART3 的复用功能抢回来，之后一直当普通输出用；
-     * RX 也抢成普通输入（参考固件就是这么做的） */
+     * RX 也抢成普通输入 */
     IolPhy_TxPinToGpio();
     IolPhy_RxPinToInput();
     IolPhy_DePinToGpio();
     HAL_GPIO_WritePin(IOL_TX_PORT,IOL_TX_PIN,GPIO_PIN_SET);   /* TXC 高 = C/Q 高 = 空闲 */
+#endif
 
-    (void)IolPhy_SetBaud(38400u);   /* 内部会做位宽标定 */
+    (void)IolPhy_SetBaud(38400u);
 }
 
 IolPhy_Status_TypeDef IolPhy_RxArm(uint8_t *buf,uint16_t len){
@@ -173,6 +209,7 @@ IolPhy_Status_TypeDef IolPhy_RxArm(uint8_t *buf,uint16_t len){
  * 注意：用 0x18(C/QDEn=1) 强制推挽时测到的极性是反的，那是芯片
  * 常开模式的内部行为，与 0x50+TXEN 正常工作模式不同，不能混用。 */
 
+#if !IOLPHY_USE_HW_USART
 /* 位周期。38400 波特标称 26.04us。
  * 实测：GPIO 写入 + 循环开销会让位宽变成 28~29us（偏差 9%），
  * UART 只容得下 3%，所以发送延时用 24us 起步，
@@ -201,12 +238,14 @@ static void IolPhy_TxByteBitBang(uint8_t d){
     IolPhy_TxBit(p);                        /* even parity */
     IolPhy_TxBit(1u);                       /* stop: C/Q 高 */
 }
+#endif /* !IOLPHY_USE_HW_USART */
 
 /* C/Q 电平：RX 与 C/Q 同相，RX=1 表示高 */
 static uint8_t IolPhy_LineBit(void){
     return (uint8_t)((GPIOB->IDR>>11)&1u);
 }
 
+#if !IOLPHY_USE_HW_USART
 /* ==================== 边沿捕获 + 离线解码 ====================
  * 照参考固件的 capture() / decode_capture.py：
  *   1) 录下每个 C/Q 跳变，存 (电平<<16)|间隔us
@@ -365,13 +404,32 @@ static uint16_t IolPhy_Decode(uint8_t *buf,uint16_t len){
     }
     return got;
 }
+#endif /* !IOLPHY_USE_HW_USART */
 
-/* 发送 + 接收是一个整体事务（照参考固件 tx_byte -> txen(0) -> capture）：
- * 位模拟接收是阻塞的，放进 TxStart 里才不会漏掉设备回的第一位。
+#if IOLPHY_USE_HW_USART
+/* 逐字节收，收到多少算多少。
+ * 逐字节而不是一次 HAL_UART_Receive(len)，是为了设备少发字节时也能拿到
+ * 准确的颗数——一次性接收超时后内部计数会被复位，没法可靠推算。 */
+static uint16_t IolPhy_RecvBytes(uint8_t *buf,uint16_t len){
+    uint16_t n=0u;
+
+    /* 先清掉自发自收的回显（MAX14824 的接收器常开，发的时候也收自己的） */
+    __HAL_UART_CLEAR_OREFLAG(&huart3);
+    __HAL_UART_FLUSH_DRREGISTER(&huart3);
+
+    while(n<len){
+        if(HAL_UART_Receive(&huart3,&buf[n],1u,IOLPHY_RX_BYTE_TIMEOUT_MS)!=HAL_OK){
+            break;
+        }
+        n++;
+    }
+    return n;
+}
+#endif
+
+/* 发送 + 接收是一个整体事务，接收也在里面完成，
  * 调用顺序：先 IolPhy_RxArm 登记缓冲，再 IolPhy_TxStart。 */
 IolPhy_Status_TypeDef IolPhy_TxStart(uint8_t *buf,uint16_t len){
-    uint16_t i;
-
     if(buf==NULL||len==0u){
         return IOLPHY_ERR_PARAM;
     }
@@ -381,30 +439,45 @@ IolPhy_Status_TypeDef IolPhy_TxStart(uint8_t *buf,uint16_t len){
 
     s_phy.tx_busy=true;
 
-    /* 照参考固件：发送时不碰 SPI。CQConfig 只在 Init/唤醒时写过一次 0x50。
-     * 直接拉 TXEN 接管总线。TXC 正相，空闲(C/Q 高) = TXC 高。 */
-    HAL_GPIO_WritePin(IOL_TX_PORT,IOL_TX_PIN,GPIO_PIN_SET);
+    /* TXEN 拉高让驱动器接管总线。硬件 DE 的 DEAT 只有约 8us，
+     * 驱动器可能来不及在起始位前打开，所以两种模式都保留 100us 预置。 */
     HAL_GPIO_WritePin(IOL_DE_PORT,IOL_DE_PIN,GPIO_PIN_SET);
+#if !IOLPHY_USE_HW_USART
+    HAL_GPIO_WritePin(IOL_TX_PORT,IOL_TX_PIN,GPIO_PIN_SET);   /* 空闲高 */
+#endif
     IolPhy_DelayUs(100u);
 
-    for(i=0u;i<len;i++){
-        IolPhy_TxByteBitBang(buf[i]);
+#if IOLPHY_USE_HW_USART
+    if(HAL_UART_Transmit(&huart3,buf,len,IOLPHY_TX_TIMEOUT_MS)!=HAL_OK){
+        HAL_GPIO_WritePin(IOL_DE_PORT,IOL_DE_PIN,GPIO_PIN_RESET);
+        s_phy.tx_busy=false;
+        IolPhy_Emit(IOLPHY_EVENT_RX_ERROR,0u);
+        return IOLPHY_ERR_HAL;
     }
+#else
+    {
+        uint16_t i;
+
+        for(i=0u;i<len;i++){
+            IolPhy_TxByteBitBang(buf[i]);
+        }
+    }
+#endif
 
     /* 释放总线，让设备应答 */
     HAL_GPIO_WritePin(IOL_DE_PORT,IOL_DE_PIN,GPIO_PIN_RESET);
-
-    /* 释放后照参考固件：保持 CQConfig=0x50、TXEN=0，
-     * 让设备在总线上应答。设备应答 12 边沿已由参考固件验证。 */
     IolPhy_DelayUs(5u);
 
-    /* 照参考固件：txen(0) 之后立刻 capture(20000)，边沿录完再离线解码 */
     if(s_phy.rx_armed&&s_phy.rx_buf!=NULL){
         uint16_t n;
 
+#if IOLPHY_USE_HW_USART
+        n=IolPhy_RecvBytes(s_phy.rx_buf,s_phy.rx_len);
+#else
         (void)IolPhy_Capture(IOLPHY_RX_FIRST_US,IOLPHY_RX_SILENCE_US);
         IolPhy_BuildSegs();
         n=IolPhy_Decode(s_phy.rx_buf,s_phy.rx_len);
+#endif
 
         s_phy.rx_armed=false;
         if(n==0u){
@@ -443,7 +516,7 @@ void IolPhy_SetEventCallback(IolPhy_EventCallback_TypeDef cb,void *user){
     s_phy.user=user;
 }
 
-/* 同步接收：录边沿 -> 建段表 -> 解码，然后上报事件 */
+/* 同步接收：不发送，直接收一次再上报事件 */
 IolPhy_Status_TypeDef IolPhy_RxStartNow(void){
     uint16_t n;
 
@@ -452,9 +525,13 @@ IolPhy_Status_TypeDef IolPhy_RxStartNow(void){
     }
 
     s_phy.rx_armed=true;
+#if IOLPHY_USE_HW_USART
+    n=IolPhy_RecvBytes(s_phy.rx_buf,s_phy.rx_len);
+#else
     (void)IolPhy_Capture(IOLPHY_RX_FIRST_US,IOLPHY_RX_SILENCE_US);
     IolPhy_BuildSegs();
     n=IolPhy_Decode(s_phy.rx_buf,s_phy.rx_len);
+#endif
     s_phy.rx_armed=false;
 
     if(n==0u){

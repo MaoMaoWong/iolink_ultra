@@ -5,10 +5,12 @@
 #include <stdbool.h>
 
 /*
-注:1.IO-Link 物理层:C/Q 线上的收发和边沿解码
-   2.收发全走 GPIO 位模拟,USART3 不参与时序(Init 里把 PB10/PB11/PB14 抢回普通 IO)
-   3.TXEN 高表示驱动器接管总线;C/Q 与 TXC 同相,空闲为高
-   4.接收是阻塞的:录边沿 -> 建段表 -> 离线解码,整个过程在 TxStart 内完成
+注:1.IO-Link 物理层:C/Q 线上的收发
+   2.默认走硬件 USART3(9bit+偶校验=8E1,38.4k);把 iolink_phy.c 里的
+     IOLPHY_USE_HW_USART 改成 0 可切回 GPIO 位模拟的兜底实现
+   3.TXEN(PB14) 两种模式都由软件控制,不用 USART 自带的硬件 DE
+     (DEAT 只有约 8us,驱动器来不及打开会削掉起始位)
+   4.接收在 TxStart 内完成:发完释放总线后逐字节收,收到多少算多少
 */
 
 typedef enum{

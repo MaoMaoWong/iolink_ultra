@@ -5,12 +5,11 @@
 #include <stdbool.h>
 
 /*
- * IO-Link 物理层（USART3 + MAX14824）
- *  - 发送：HAL_UART_Transmit_IT，TXEN(PB14) 由 USART3 硬件 DE 自动控制
- *  - 接收：TX 完成中断里才挂 HAL_UART_Receive_IT
- *          （MAX14824 接收器常开，先挂会收到自己发的字节）
- *  - 速率：切换后同时重算 DEAT/DEDT，并同步 MAX14824 的 HiSlew/RxFilter
- */
+注:1.IO-Link 物理层:C/Q 线上的收发和边沿解码
+   2.收发全走 GPIO 位模拟,USART3 不参与时序(Init 里把 PB10/PB11/PB14 抢回普通 IO)
+   3.TXEN 高表示驱动器接管总线;C/Q 与 TXC 同相,空闲为高
+   4.接收是阻塞的:录边沿 -> 建段表 -> 离线解码,整个过程在 TxStart 内完成
+*/
 
 typedef enum{
     IOLPHY_OK=0,

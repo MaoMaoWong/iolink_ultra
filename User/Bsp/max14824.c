@@ -24,7 +24,7 @@ extern TIM_HandleTypeDef htim3;
 
 static volatile uint8_t s_irq_flag;
 
-/* ---------------- 内部工具 ---------------- */
+/* ==================== 内部工具 ==================== */
 static Max14824_Status_TypeDef Max14824_DelayUs(uint16_t us);
 static Max14824_Status_TypeDef Max14824_Xfer(uint8_t dev,uint8_t reg,uint8_t write,uint8_t data,uint8_t *out);
 static Max14824_Status_TypeDef Max14824_ModifyMode(uint8_t dev,uint8_t set,uint8_t clr);
@@ -159,7 +159,7 @@ static Max14824_Status_TypeDef Max14824_ModifyMode(uint8_t dev, uint8_t set, uin
     return Max14824_Xfer(dev, MAX_REG_MODE, 1u, mode, NULL);
 }
 
-/* ---------------- 寄存器读写 ---------------- */
+/* ==================== 寄存器读写 ==================== */
 Max14824_Status_TypeDef Max14824_WriteReg(uint8_t reg, uint8_t val)
 {
     return Max14824_Xfer(MAX14824_DEV_DEFAULT, reg, 1u, val, NULL);
@@ -215,7 +215,7 @@ Max14824_Status_TypeDef Max14824Bsp_GetLineLow(uint8_t *low)
     return MAX_OK;
 }
 
-/* ---------------- 初始化 / 复位 ---------------- */
+/* ==================== 初始化 / 复位 ==================== */
 Max14824_Status_TypeDef Max14824_Reset(uint8_t dev)
 {
     Max14824_Status_TypeDef ret;
@@ -273,7 +273,7 @@ Max14824_Status_TypeDef Max14824_Init(void)
     return MAX_OK;
 }
 
-/* ---------------- SIO ---------------- */
+/* ==================== SIO ==================== */
 Max14824_Status_TypeDef Max14824_SetSioOutput(uint8_t level)
 {
     uint8_t cfg = (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_DRVEN);
@@ -285,7 +285,7 @@ Max14824_Status_TypeDef Max14824_SetSioOutput(uint8_t level)
     return Max14824_WriteReg(MAX_REG_CQCONFIG, cfg);
 }
 
-/* ---------------- SDCI ----------------
+/* ==================== SDCI ====================
  * 本板实测（用 pyocd 逐项验证）：
  *   0x50 = C/Q_PP|HiSlew，C/QDEn=0  -> 驱动器由 TXEN 控制。
  *          TXEN=1 能正常驱动总线（TXC 1:1 传到 C/Q），
@@ -339,7 +339,7 @@ Max14824_Status_TypeDef Max14824_DriverOff(uint8_t dev)
     return Max14824_Xfer(dev, MAX_REG_CQCONFIG, 1u, MAX_CQ_PUSHPULL, NULL);
 }
 
-/* ---------------- 唤醒 ----------------
+/* ==================== 唤醒 ====================
  * 手册 p17：唤醒极性生成的前置条件是 WUEN 低、TXEN 低且 C/QDEn=0、Q=0、TXC/TXQ 高。
  * 之后把 WUEN 拉高（或软件置 Mode.WuEnBit），再在 TXC 上打一个 高->低 80us 脉冲，
  * 芯片就会自动判断设备当前的 C/Q 极性并产生正确的唤醒脉冲。
@@ -355,7 +355,7 @@ Max14824_Status_TypeDef Max14824_DisableWakeupGen(uint8_t dev)
     return Max14824_ModifyMode(dev, 0u, MAX_MODE_WUEN);
 }
 
-/* ---------------- 中断 ---------------- */
+/* ==================== 中断 ==================== */
 void Max14824_OnIrq(void)
 {
     s_irq_flag = 1u;

@@ -1,3 +1,8 @@
+/*
+注:1.负责 IO-Link M-sequence 的组帧与解析(MC/CKT/OD/PD/CKS)
+   2.只做纯字节处理,不碰硬件;收发时机由 App 层的 Master 负责
+   3.帧格式以 D:\LIMITI\IO_Link_Master 的 iolink_master_dl.c 为准
+*/
 #ifndef IL_FRAME_H
 #define IL_FRAME_H
 

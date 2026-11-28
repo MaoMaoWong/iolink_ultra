@@ -1,3 +1,8 @@
+/*
+注:1.数据链路层:唤醒建链、周期读过程数据、ISDU 事务的调度
+   2.每个 Master_TypeDef 对应一个 IO-Link 端口
+   3.收发走 IolPhy,帧编解码走 IL_Frame_*,本层只负责时序和状态机
+*/
 #ifndef IOLINK_MASTER_H
 #define IOLINK_MASTER_H
 

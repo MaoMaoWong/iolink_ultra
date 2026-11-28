@@ -1,3 +1,8 @@
+/*
+注:1.MAX14824 IO-Link 主站收发器的寄存器访问和工作模式控制
+   2.SPI 走硬件 SPI1(一帧 16bit),GPIO 位模拟保留作兜底
+   3.Init 会回读 CQConfig 自检,读不回 0x50 返回 MAX_ERR_SPI
+*/
 #ifndef MAX14824_H
 #define MAX14824_H
 

@@ -7,7 +7,7 @@
 
 #include <string.h>
 
-/* ---------------- 事件 ---------------- */
+/* ==================== 事件 ==================== */
 static void Master_EventCallback(void *user,IolPhy_Event_TypeDef event,uint16_t arg){
     Master_TypeDef *m=(Master_TypeDef*)user;
 
@@ -62,7 +62,7 @@ static void Master_ClearEvents(Master_TypeDef *m){
     m->ev_err=false;
 }
 
-/* ---------------- 同步事务 ---------------- */
+/* ==================== 同步事务 ==================== */
 bool Master_Transact(Master_TypeDef *m,IL_RW_TypeDef rw,IL_Channel_TypeDef channel,uint8_t address,IL_Mseq_TypeDef mseq,uint8_t od,uint16_t expect){
     IL_Frame_TypeDef *f=&m->frame;
     size_t n;
@@ -118,7 +118,7 @@ static bool Master_SendOnly(Master_TypeDef *m,uint8_t *buf,uint8_t len){
     return true;
 }
 
-/* ---------------- 唤醒 / 建链 ----------------
+/* ==================== 唤醒 / 建链 ====================
  * 严格照搬参考固件 iolink_bb.c 的 main() 循环体（已在本板验证读到 0x17 0x1B）：
  *
  *   m14_write(1, 0x50);               <- CQConfig = C/Q_PP|HiSlew
@@ -188,7 +188,7 @@ static bool Master_Wakeup(Master_TypeDef *m){
     return true;
 }
 
-/* ---------------- 状态 ---------------- */
+/* ==================== 状态 ==================== */
 static void Master_SetState(Master_TypeDef *m,Master_State_TypeDef state){
     if(m->state==state){
         return;
@@ -221,7 +221,7 @@ static void Master_TxnFailed(Master_TypeDef *m,uint32_t now_ms){
     m->next_cycle_ms=now_ms+m->cycle_ms;
 }
 
-/* ---------------- 周期读过程数据 ----------------
+/* ==================== 周期读过程数据 ====================
  * DT35 的过程数据是 2 字节（距离值，单位取决于分辨率设置）。
  *
  * 请求帧照参考实现的 dl_read_type_2_2（已验证能读出距离）：
@@ -257,7 +257,7 @@ static bool Master_StartRead(Master_TypeDef *m){
     return true;
 }
 
-/* ---------------- 公开接口 ---------------- */
+/* ==================== 公开接口 ==================== */
 bool Master_Init(Master_TypeDef *m,uint16_t cycle_ms,const Master_Callbacks_TypeDef *cb,void *user){
     if(m==NULL){
         return false;

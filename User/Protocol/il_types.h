@@ -1,3 +1,8 @@
+/*
+注:1.IO-Link 协议层共用的基础类型、常量和返回码
+   2.只放与具体硬件无关的东西,Bsp/App 都依赖它
+   3.校验种子和 PD 上限也在这里,改动前先确认 IO-Link 规范
+*/
 #ifndef IL_TYPES_H
 #define IL_TYPES_H
 

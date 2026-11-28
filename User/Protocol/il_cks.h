@@ -1,3 +1,7 @@
+/*
+注:1.IO-Link 的 6bit 校验折叠,种子 0x52
+   2.纯函数,无状态,可以单独测试
+*/
 #ifndef IL_CKS_H
 #define IL_CKS_H
 

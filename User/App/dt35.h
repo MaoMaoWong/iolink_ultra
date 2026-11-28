@@ -1,3 +1,8 @@
+/*
+注:1.SICK DT35 的 ISDU 参数封装(分辨率、激光、响应时间、输出速率、滤波)
+   2.过程数据读取不在这里,走 Master 的周期读
+   3.写参数后必须回读确认,ISDU 写路径本身不可靠,详见 iolink_isdu.c
+*/
 #ifndef DT35_H
 #define DT35_H
 

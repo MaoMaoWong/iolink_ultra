@@ -150,7 +150,7 @@ bool IolApp_GetPdValid(void){
     return s_pd_valid;
 }
 
-/* ---------------- HAL 回调转发 ---------------- */
+/* ==================== HAL 回调转发 ==================== */
 void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin){
     if(GPIO_Pin==MAX_IRQ_PIN){
         Max14824_OnIrq();

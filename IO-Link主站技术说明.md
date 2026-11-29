@@ -9,7 +9,7 @@
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│  IolApp_Init / IolApp_Tick (@ main 的 while(1) 里轮询)         │
+│  IolinkApp_Init / IolinkApp_Tick (@ main 的 while(1) 里轮询)   │
 │                                                              │
 │  ┌────────────┐  ┌────────────┐  ┌────────────┐              │
 │  │iolink_app  │  │iolink_     │  │iolink_isdu │  ← App 层     │
@@ -48,6 +48,27 @@
 
 `readme.md` 里规划的 `Debug/` 层目前还没用上，诊断量放在各自的模块里（见第七节）。
 
+### 命名约定
+
+所有 IO-Link 相关标识符统一用 `iolink` 作为前缀，**不再使用 `IL_` / `Iol_` / `IOL_` 这类缩写**：
+
+| 位置 | 前缀 | 示例 |
+|---|---|---|
+| 文件名 | `iolink_` | `iolink_frame.c`、`iolink_phy.h` |
+| 类型 | `IOLINK_` / `IolinkPhy_` | `IOLINK_Status_TypeDef`、`IolinkPhy_Event_TypeDef` |
+| 函数 | `IolinkPhy_` / `IolinkApp_` / `IOLINK_` | `IolinkPhy_TxStart`、`IOLINK_Frame_BuildReq` |
+| 宏 | `IOLINK_` | `IOLINK_CYCLE_MS`、`IOLINK_DE_PIN` |
+| 枚举值 | `IOLINK_` | `IOLINK_OK`、`IOLINK_CH_ISDU` |
+
+**不套用这个前缀的**（它们不是 iolink 的缩写，是各自的专有名词）：
+
+| 前缀 | 归属 | 示例 |
+|---|---|---|
+| `Max14824_` | 收发器芯片型号 | `Max14824_Init`、`MAX_REG_CQCONFIG` |
+| `Master_` | 数据链路层概念 | `Master_TypeDef`、`Master_Process` |
+| `DT35_` | 传感器型号 | `DT35_SetResolution` |
+| `CanLink_` | CAN 链路 | `CanLink_SendPd` |
+
 ### 数据流
 
 ```
@@ -67,7 +88,7 @@ DT35 → C/Q 线 → USART3 → iolink_phy ──► iolink_frame 解析 ──�
 
 ### 2.1 引脚映射
 
-全部映射集中在 `User/Config/board.h`，上层只用 `MAX_xxx` / `IOL_xxx`。
+全部映射集中在 `User/Config/board.h`，上层只用 `MAX_xxx` / `IOLINK_xxx`。
 
 | 网络名 | MCU 引脚 | MAX14824 引脚 | 用途 |
 |---|---|---|---|
@@ -114,12 +135,12 @@ cmd = (write ? 0x00 : 0x80) | ((dev & 0x0F) << 2) | (reg & 0x03);
 | C/Q ↔ RX | **同相**，PB11 高 = C/Q 高，不需要取反 |
 | TXEN | 高 = 驱动器接管总线，低 = 释放 |
 
-`IolPhy_LineLowFast()` 直接读 PB11 的 IDR 判断线电平（AF 输入引脚 IDR 仍然有效）。
+`IolinkPhy_LineLowFast()` 直接读 PB11 的 IDR 判断线电平（AF 输入引脚 IDR 仍然有效）。
 
 ### 2.5 时基
 
 TIM3 配成 **1 MHz 自由计数**（PSC=48-1, ARR=65535），16 位，65.5 ms 回绕。
-`IolPhy_DelayUs()` 和周期统计都用它。
+`IolinkPhy_DelayUs()` 和周期统计都用它。
 
 ---
 
@@ -198,12 +219,12 @@ CKT = 0x80 | cks6(0x52 ^ 0xF1 ^ 0x80) = 0x94
 
 ### 4.2 周期读
 
-`Master_Process` 每轮主循环调用一次。`IOL_CYCLE_MS = 3`，但受 HAL tick 1ms 粒度限制，
+`Master_Process` 每轮主循环调用一次。`IOLINK_CYCLE_MS = 3`，但受 HAL tick 1ms 粒度限制，
 实际周期稳定在 **4 ms（250 Hz）**（见 7.3）。
 
 ### 4.3 唤醒序列（`Master_Wakeup`）
 
-1. `IolPhy_SetBaud(38400)` —— COM2
+1. `IolinkPhy_SetBaud(38400)` —— COM2
 2. `CQConfig = 0x50`（PushPull | HiSlew），TXEN=1，TXC=1
 3. WUEN 高 **2 ms** → 低 → 等 400 µs
 4. 读一次 `Status`（约 100 µs 的 SPI 事务）——给设备时间从唤醒脉冲切到接收模式
@@ -260,7 +281,7 @@ fallback 写 0x5A（Page 0 / addr 0） → 等 10ms → Master_Wakeup()
 2. **写返回的错误码不可信** —— 报了 `IL_ERR_DEVICE` 的那次，值其实已经写进去了。
 
 所以写参数的唯一可靠判据是**回读确认**。`ISDU_Write8` 失败时会发一次 Abort(0x1F)
-把设备状态机拉回 Idle，上层（如 `IolApp_CheckResolution`）再靠"写→回读→不符重写"收敛。
+把设备状态机拉回 Idle，上层（如 `IolinkApp_CheckResolution`）再靠"写→回读→不符重写"收敛。
 
 ### 5.5 DT35 索引用到的那些
 
@@ -348,6 +369,12 @@ typedef struct{
 
 时间基准是 TIM3 的 1 MHz 计数，一次记录只多几条指令。
 
+用 `tools/iolink_stats.py` 读，它按 `iolink_master.h` 里的字段顺序解析，
+所以**改了 `Master_Stats_TypeDef` 的成员顺序就要同步改脚本**（偏移定义在脚本顶部的 `OFF_*` 常量）。
+
+判读基线：均值约 4000 µs（250 Hz），最小/最大落在 3.9~4.1 ms 之间，失败和重试都是 0。
+出现 5 ms 以上的档位说明固件真的被拖慢了。
+
 ### 7.2 联调脚本（`tools/`）
 
 | 脚本 | 需要 | 用途 |
@@ -383,15 +410,15 @@ python tools/iolink_stability.py --minutes 30
 
 | 要改什么 | 宏 | 默认值 |
 |---|---|---|
-| 发包周期 | `IOL_CYCLE_MS` | 3（实际受 HAL tick 影响为 4ms） |
-| 发送超时 | `IOL_TX_TIMEOUT_MS` | 5 ms |
-| 接收超时 | `IOL_RX_TIMEOUT_MS` | 10 ms |
-| 事务截止 | `IOL_TXN_DEADLINE_MS` | 10 ms |
-| 最大重试 | `IOL_MAX_RETRIES` | 2 |
-| 断链阈值 | `IOL_ERROR_THRESHOLD` | 10 |
-| 恢复等待 | `IOL_RECOVER_DELAY_MS` | 100 ms |
-| COM2 波特率 | `IOL_BAUD_COM2` | 38400 |
-| CAN 报文 ID | `IOL_CAN_PD_ID` | `0x061` |
+| 发包周期 | `IOLINK_CYCLE_MS` | 3（实际受 HAL tick 影响为 4ms） |
+| 发送超时 | `IOLINK_TX_TIMEOUT_MS` | 5 ms |
+| 接收超时 | `IOLINK_RX_TIMEOUT_MS` | 10 ms |
+| 事务截止 | `IOLINK_TXN_DEADLINE_MS` | 10 ms |
+| 最大重试 | `IOLINK_MAX_RETRIES` | 2 |
+| 断链阈值 | `IOLINK_ERROR_THRESHOLD` | 10 |
+| 恢复等待 | `IOLINK_RECOVER_DELAY_MS` | 100 ms |
+| COM2 波特率 | `IOLINK_BAUD_COM2` | 38400 |
+| CAN 报文 ID | `IOLINK_CAN_PD_ID` | `0x061` |
 
 其余：`board.h` 改引脚，`max14824.c` 改 SPI 时序，`iolink_phy.c` 改 UART 超时。
 
@@ -422,7 +449,7 @@ pyocd commander -t stm32f072cbtx -c "read8 <s_master+4> 1"
 |---|---|---|---|
 | 1 | ISDU 写会留残留应答字节 | 写完之后下一次事务必失败 | 靠"写→回读→重写"兜住，根治需要逻辑分析仪抓时序 |
 | 2 | 板子没有传感器供电控制脚 | 链路掉线后软件拉不回来 | 必须**手动给 DT35 断电重上电**；长期建议硬件加可控 24V |
-| 3 | `IOL_CYCLE_MS=3` 实际跑 4ms | 达不到 3ms 周期 | HAL tick 是 1ms 粒度；要更快得换成 TIM3 微秒调度 |
+| 3 | `IOLINK_CYCLE_MS=3` 实际跑 4ms | 达不到 3ms 周期 | HAL tick 是 1ms 粒度；要更快得换成 TIM3 微秒调度 |
 | 4 | `readme.md` 规划的 `Debug/` 层未使用 | 诊断代码分散在各模块 | 影响不大，暂不整理 |
 | 5 | 0.1mm 分辨率下 16 位上限 6553.5mm | 超过会溢出 | 测远距离需把 `0x69` 改成 1（1mm） |
 

@@ -101,7 +101,7 @@ int main(void)
   /* USER CODE BEGIN 2 */
 
 	HAL_TIM_Base_Start(&htim3);
-	IolApp_Init();
+	IolinkApp_Init();
 
   /* USER CODE END 2 */
 
@@ -112,7 +112,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    IolApp_Tick();
+    IolinkApp_Tick();
   }
   /* USER CODE END 3 */
 }

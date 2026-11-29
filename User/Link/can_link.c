@@ -36,7 +36,7 @@ bool CanLink_SendPd(uint16_t pd,bool valid){
         return false;
     }
 
-    header.StdId=IOL_CAN_PD_ID;
+    header.StdId=IOLINK_CAN_PD_ID;
     header.IDE=CAN_ID_STD;
     header.RTR=CAN_RTR_DATA;
     header.DLC=CAN_LINK_DLC;

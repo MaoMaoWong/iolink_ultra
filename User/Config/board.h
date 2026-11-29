@@ -3,7 +3,7 @@
 
 /*
  * 板级引脚映射：左侧是驱动里用的名字，右侧是 CubeMX 生成的宏。
- * 只在这里做一次映射，上层代码全部用 MAX_xxx / IOL_xxx，方便审查。
+ * 只在这里做一次映射，上层代码全部用 MAX_xxx / IOLINK_xxx，方便审查。
  *
  *  网络名        MCU 引脚   MAX14824 引脚   用途
  *  SPI1_NSS      PA4        CS#(6)          SPI 片选，软件控制
@@ -35,13 +35,13 @@
 #define MAX_IRQ_PIN         EXTI6_Pin
 
 /* IO-Link 现场侧（USART3） */
-#define IOL_TX_PORT         GPIOB
-#define IOL_TX_PIN          GPIO_PIN_10
+#define IOLINK_TX_PORT         GPIOB
+#define IOLINK_TX_PIN          GPIO_PIN_10
 
-#define IOL_RX_PORT         GPIOB
-#define IOL_RX_PIN          GPIO_PIN_11
+#define IOLINK_RX_PORT         GPIOB
+#define IOLINK_RX_PIN          GPIO_PIN_11
 
-#define IOL_DE_PORT         USART3_RTS_GPIO_Port
-#define IOL_DE_PIN          USART3_RTS_Pin
+#define IOLINK_DE_PORT         USART3_RTS_GPIO_Port
+#define IOLINK_DE_PIN          USART3_RTS_Pin
 
 #endif

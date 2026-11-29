@@ -1,7 +1,7 @@
 /*
 注:1.数据链路层:唤醒建链、周期读过程数据、ISDU 事务的调度
    2.每个 Master_TypeDef 对应一个 IO-Link 端口
-   3.收发走 IolPhy,帧编解码走 IL_Frame_*,本层只负责时序和状态机
+   3.收发走 IolinkPhy,帧编解码走 IOLINK_Frame_*,本层只负责时序和状态机
 */
 #ifndef IOLINK_MASTER_H
 #define IOLINK_MASTER_H
@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#include "il_frame.h"
+#include "iolink_frame.h"
 
 /* 周期统计：相邻两次成功出帧的间隔分布。
  * 时间是 TIM3 的 1MHz 计数，正常周期约 4ms（HAL tick 1ms 粒度所致）。
@@ -54,7 +54,7 @@ typedef struct{
     uint8_t retries;
     uint16_t err_count;
 
-    IL_Frame_TypeDef frame;
+    IOLINK_Frame_TypeDef frame;
     uint8_t tx_buf[8];
     uint8_t rx_buf[8];
     bool txn_active;
@@ -85,6 +85,6 @@ void Master_Stop(Master_TypeDef *m);
 bool Master_Recover(Master_TypeDef *m);
 
 //底层 M-sequence 事务,供 ISDU 等上层服务使用
-bool Master_Transact(Master_TypeDef *m,IL_RW_TypeDef rw,IL_Channel_TypeDef channel,uint8_t address,IL_Mseq_TypeDef mseq,uint8_t od,uint16_t expect);
+bool Master_Transact(Master_TypeDef *m,IOLINK_RW_TypeDef rw,IOLINK_Channel_TypeDef channel,uint8_t address,IOLINK_Mseq_TypeDef mseq,uint8_t od,uint16_t expect);
 
 #endif

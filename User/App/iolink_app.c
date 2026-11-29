@@ -31,7 +31,7 @@ static uint16_t s_pd_raw;
 static bool s_pd_valid;
 static uint32_t s_lost_ms;
 
-static void IolApp_OnPd(void *user,const uint8_t *pd,uint16_t len,bool valid){
+static void IolinkApp_OnPd(void *user,const uint8_t *pd,uint16_t len,bool valid){
     (void)user;
 
     if(len<2u){
@@ -44,7 +44,7 @@ static void IolApp_OnPd(void *user,const uint8_t *pd,uint16_t len,bool valid){
     (void)CanLink_SendPd(s_pd_raw,valid&&s_res_ok);
 }
 
-static void IolApp_OnState(void *user,Master_State_TypeDef state){
+static void IolinkApp_OnState(void *user,Master_State_TypeDef state){
     (void)user;
 
     if(state==MASTER_STATE_LINK_LOST){
@@ -52,19 +52,19 @@ static void IolApp_OnState(void *user,Master_State_TypeDef state){
     }
 }
 
-void IolApp_Init(void){
+void IolinkApp_Init(void){
     Master_Callbacks_TypeDef cb={0};
     bool ok;
 
     CanLink_Init();
 
     (void)Max14824_Init();
-    IolPhy_Init();
+    IolinkPhy_Init();
 
-    cb.OnPd=IolApp_OnPd;
-    cb.OnState=IolApp_OnState;
+    cb.OnPd=IolinkApp_OnPd;
+    cb.OnState=IolinkApp_OnState;
 
-    ok=Master_Init(&s_master,IOL_CYCLE_MS,&cb,NULL);
+    ok=Master_Init(&s_master,IOLINK_CYCLE_MS,&cb,NULL);
     /* 唤醒失败不要紧，Tick 里的 Master_Recover 会把链接拉起来，
      * 分辨率检查等到真正进 OPERATE 再做 */
     (void)ok;
@@ -78,7 +78,7 @@ void IolApp_Init(void){
  * 再下一次才正常；写返回的错误码也不可信，所以只能认回读的值。 */
 static uint8_t s_res_tries;
 
-static void IolApp_CheckResolution(void){
+static void IolinkApp_CheckResolution(void){
     uint8_t buf[2];
     uint8_t len;
     uint8_t i;
@@ -90,7 +90,7 @@ static void IolApp_CheckResolution(void){
 
     buf[0]=0xFFu;
     len=0u;
-    if(ISDU_Read(&s_master,0x69u,buf,2u,&len)!=IL_OK||len<1u){
+    if(ISDU_Read(&s_master,0x69u,buf,2u,&len)!=IOLINK_OK||len<1u){
         return;                     /* 读不出来，下一个 tick 再试 */
     }
     if(buf[0]==(uint8_t)DT35_RES_0_1MM){
@@ -104,7 +104,7 @@ static void IolApp_CheckResolution(void){
         (void)DT35_SetResolution(&s_master,DT35_RES_0_1MM);
         buf[0]=0xFFu;
         len=0u;
-        if(ISDU_Read(&s_master,0x69u,buf,2u,&len)==IL_OK&&
+        if(ISDU_Read(&s_master,0x69u,buf,2u,&len)==IOLINK_OK&&
            len>=1u&&buf[0]==(uint8_t)DT35_RES_0_1MM){
             s_res_ok=true;
             break;
@@ -113,18 +113,18 @@ static void IolApp_CheckResolution(void){
     s_res_checked=true;
 }
 
-void IolApp_Tick(void){
+void IolinkApp_Tick(void){
     uint32_t now=HAL_GetTick();
 
     if(s_master.state!=MASTER_STATE_OPERATE){
         s_res_checked=false;        /* 掉线后重新确认 */
         s_res_tries=0u;
     }else{
-        IolApp_CheckResolution();
+        IolinkApp_CheckResolution();
     }
 
     if(s_master.state==MASTER_STATE_LINK_LOST){
-        if((uint32_t)(now-s_lost_ms)>=IOL_RECOVER_DELAY_MS){
+        if((uint32_t)(now-s_lost_ms)>=IOLINK_RECOVER_DELAY_MS){
             (void)Master_Recover(&s_master);
             s_lost_ms=HAL_GetTick();
         }
@@ -134,11 +134,11 @@ void IolApp_Tick(void){
     Master_Process(&s_master,now);
 }
 
-bool IolApp_IsOperate(void){
+bool IolinkApp_IsOperate(void){
     return s_master.state==MASTER_STATE_OPERATE;
 }
 
-bool IolApp_GetPd(uint16_t *pd){
+bool IolinkApp_GetPd(uint16_t *pd){
     if(pd==NULL){
         return false;
     }
@@ -146,7 +146,7 @@ bool IolApp_GetPd(uint16_t *pd){
     return true;
 }
 
-bool IolApp_GetPdValid(void){
+bool IolinkApp_GetPdValid(void){
     return s_pd_valid;
 }
 

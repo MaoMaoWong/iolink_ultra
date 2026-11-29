@@ -54,11 +54,11 @@ typedef enum{
 }DT35_Filter_TypeDef;
 
 //ISDU index:0x02 复位 0x69 分辨率 0x44 激光 0x67 响应时间 0x40 输出速率 0x43 滤波深度
-IL_Status_TypeDef DT35_ResetParameter(Master_TypeDef *m);
-IL_Status_TypeDef DT35_SetResolution(Master_TypeDef *m,DT35_Resolution_TypeDef mode);
-IL_Status_TypeDef DT35_SetLaser(Master_TypeDef *m,DT35_Laser_TypeDef mode);
-IL_Status_TypeDef DT35_SetResponseTime(Master_TypeDef *m,DT35_Response_TypeDef mode);
-IL_Status_TypeDef DT35_SetOutputRate(Master_TypeDef *m,DT35_OutputRate_TypeDef rate);
-IL_Status_TypeDef DT35_SetFilterDepth(Master_TypeDef *m,DT35_Filter_TypeDef depth);
+IOLINK_Status_TypeDef DT35_ResetParameter(Master_TypeDef *m);
+IOLINK_Status_TypeDef DT35_SetResolution(Master_TypeDef *m,DT35_Resolution_TypeDef mode);
+IOLINK_Status_TypeDef DT35_SetLaser(Master_TypeDef *m,DT35_Laser_TypeDef mode);
+IOLINK_Status_TypeDef DT35_SetResponseTime(Master_TypeDef *m,DT35_Response_TypeDef mode);
+IOLINK_Status_TypeDef DT35_SetOutputRate(Master_TypeDef *m,DT35_OutputRate_TypeDef rate);
+IOLINK_Status_TypeDef DT35_SetFilterDepth(Master_TypeDef *m,DT35_Filter_TypeDef depth);
 
 #endif

@@ -1,5 +1,5 @@
-#include "il_cks.h"
-#include "il_types.h"
+#include "iolink_cks.h"
+#include "iolink_types.h"
 
 /*IO-Link 的 6 bit 校验折叠实现
   bit5=b7^b5^b3^b1
@@ -12,7 +12,7 @@ static uint8_t bit(uint8_t x,uint8_t n){
     return(uint8_t)((x>>n)&1u);
 }
 
-uint8_t IL_Cks6(uint8_t x){
+uint8_t IOLINK_Cks6(uint8_t x){
     uint8_t c=0u;
 
     c|=(uint8_t)((bit(x,7u)^bit(x,5u)^bit(x,3u)^bit(x,1u))<<5);
@@ -25,11 +25,11 @@ uint8_t IL_Cks6(uint8_t x){
     return c;
 }
 
-uint8_t IL_Cks6Octets(const uint8_t *octets,uint8_t count){
-    uint8_t x=IL_CKS_SEED;
+uint8_t IOLINK_Cks6Octets(const uint8_t *octets,uint8_t count){
+    uint8_t x=IOLINK_CKS_SEED;
 
     for(uint8_t i=0u;i<count;i++){
         x^=octets[i];
     }
-    return IL_Cks6(x);
+    return IOLINK_Cks6(x);
 }

@@ -13,43 +13,43 @@
 */
 
 typedef enum{
-    IOLPHY_OK=0,
-    IOLPHY_ERR_PARAM,
-    IOLPHY_ERR_BUSY,
-    IOLPHY_ERR_HAL
-}IolPhy_Status_TypeDef;
+    IOLINKPHY_OK=0,
+    IOLINKPHY_ERR_PARAM,
+    IOLINKPHY_ERR_BUSY,
+    IOLINKPHY_ERR_HAL
+}IolinkPhy_Status_TypeDef;
 
 typedef enum{
-    IOLPHY_EVENT_TX_DONE,
-    IOLPHY_EVENT_RX_DONE,
-    IOLPHY_EVENT_RX_ERROR
-}IolPhy_Event_TypeDef;
+    IOLINKPHY_EVENT_TX_DONE,
+    IOLINKPHY_EVENT_RX_DONE,
+    IOLINKPHY_EVENT_RX_ERROR
+}IolinkPhy_Event_TypeDef;
 
-typedef void (*IolPhy_EventCallback_TypeDef)(void *user,IolPhy_Event_TypeDef event,uint16_t arg);
+typedef void (*IolinkPhy_EventCallback_TypeDef)(void *user,IolinkPhy_Event_TypeDef event,uint16_t arg);
 
-void IolPhy_Init(void);
+void IolinkPhy_Init(void);
 
 //TIM3 1MHz 计数,16 位,超过 65ms 会回绕
-void IolPhy_DelayUs(uint32_t us);
+void IolinkPhy_DelayUs(uint32_t us);
 
-IolPhy_Status_TypeDef IolPhy_SetBaud(uint32_t baud);
+IolinkPhy_Status_TypeDef IolinkPhy_SetBaud(uint32_t baud);
 
 //只登记缓冲,真正挂接收在 TX 完成中断里
-IolPhy_Status_TypeDef IolPhy_RxArm(uint8_t *buf,uint16_t len);
+IolinkPhy_Status_TypeDef IolinkPhy_RxArm(uint8_t *buf,uint16_t len);
 
-IolPhy_Status_TypeDef IolPhy_TxStart(uint8_t *buf,uint16_t len);
+IolinkPhy_Status_TypeDef IolinkPhy_TxStart(uint8_t *buf,uint16_t len);
 
-void IolPhy_Abort(void);
+void IolinkPhy_Abort(void);
 
 //C/Q 当前是否为低（MAX14824 Status.QLvl 反相语义）
-bool IolPhy_LineLow(void);
+bool IolinkPhy_LineLow(void);
 
 //直接读 PB11 引脚判断 C/Q 是否为低（不经 SPI，用于驱动期间测量）
-bool IolPhy_LineLowFast(void);
+bool IolinkPhy_LineLowFast(void);
 
-void IolPhy_SetEventCallback(IolPhy_EventCallback_TypeDef cb,void *user);
+void IolinkPhy_SetEventCallback(IolinkPhy_EventCallback_TypeDef cb,void *user);
 
 /* 不发送，直接用已登记的缓冲区收一次（同步阻塞） */
-IolPhy_Status_TypeDef IolPhy_RxStartNow(void);
+IolinkPhy_Status_TypeDef IolinkPhy_RxStartNow(void);
 
 #endif

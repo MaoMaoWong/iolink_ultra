@@ -1,24 +1,24 @@
-#include "il_frame.h"
-#include "il_cks.h"
+#include "iolink_frame.h"
+#include "iolink_cks.h"
 
 /* PD 长度由 M-sequence 类型决定：
  *   Type 0 -> 0 字节    Type 1 -> 1 字节    Type 2 -> 2 字节
  * Type 3(4 字节)的 DT35 用不到，按非法处理。 */
-static int Frame_MseqPdLen(IL_Mseq_TypeDef mesq){
+static int Frame_MseqPdLen(IOLINK_Mseq_TypeDef mesq){
     switch(mesq){
-        case IL_MSEQ_0:
+        case IOLINK_MSEQ_0:
             return 0;
-        case IL_MSEQ_1:
+        case IOLINK_MSEQ_1:
             return 1;
-        case IL_MSEQ_2:
+        case IOLINK_MSEQ_2:
             return 2;
         default:
             return -1;
     }
 }
 
-static uint8_t Frame_McOctet(const IL_Frame_TypeDef *f){
-    return(uint8_t)(((uint8_t)f->rw<<7)|((uint8_t)f->channel<<5)|((uint8_t)f->address&IL_ADDR_MAX));
+static uint8_t Frame_McOctet(const IOLINK_Frame_TypeDef *f){
+    return(uint8_t)(((uint8_t)f->rw<<7)|((uint8_t)f->channel<<5)|((uint8_t)f->address&IOLINK_ADDR_MAX));
 }
 
 /* 组主站请求帧。
@@ -35,7 +35,7 @@ static uint8_t Frame_McOctet(const IL_Frame_TypeDef *f){
  *
  * 之前我们把类型位和校验值 XOR 在一起、且只对 MC 求校验，帧头完全是错的，
  * 设备收到的是 Type 0 请求，自然只回 OD+CKS 两字节、没有 PD。 */
-size_t IL_Frame_BuildReq(const IL_Frame_TypeDef *f,uint8_t *buf,size_t cap){
+size_t IOLINK_Frame_BuildReq(const IOLINK_Frame_TypeDef *f,uint8_t *buf,size_t cap){
     size_t need;
     uint8_t mc;
     uint8_t ckt_type;
@@ -46,20 +46,20 @@ size_t IL_Frame_BuildReq(const IL_Frame_TypeDef *f,uint8_t *buf,size_t cap){
     if(f==NULL||buf==NULL){
         return 0u;
     }
-    if(f->address>IL_ADDR_MAX){
+    if(f->address>IOLINK_ADDR_MAX){
         return 0u;
     }
-    if(f->rw>IL_RW_READ){
+    if(f->rw>IOLINK_RW_READ){
         return 0u;
     }
-    if(f->channel>IL_CH_ISDU){
+    if(f->channel>IOLINK_CH_ISDU){
         return 0u;
     }
     if(Frame_MseqPdLen(f->mseq)<0){
         return 0u;
     }
 
-    need=(f->rw==IL_RW_WRITE)?3u:2u;
+    need=(f->rw==IOLINK_RW_WRITE)?3u:2u;
     if(cap<need){
         return 0u;
     }
@@ -69,14 +69,14 @@ size_t IL_Frame_BuildReq(const IL_Frame_TypeDef *f,uint8_t *buf,size_t cap){
 
     octets[n++]=mc;
     octets[n++]=ckt_type;
-    if(f->rw==IL_RW_WRITE){
+    if(f->rw==IOLINK_RW_WRITE){
         octets[n++]=f->od;
     }
-    ck=IL_Cks6Octets(octets,n);
+    ck=IOLINK_Cks6Octets(octets,n);
 
     buf[0]=mc;
     buf[1]=(uint8_t)(ckt_type|ck);
-    if(f->rw==IL_RW_WRITE){
+    if(f->rw==IOLINK_RW_WRITE){
         buf[2]=f->od;
     }
     return need;
@@ -91,40 +91,40 @@ size_t IL_Frame_BuildReq(const IL_Frame_TypeDef *f,uint8_t *buf,size_t cap){
  *   bit6=1 表示过程数据无效，所以 pd_valid 是它的**反**。
  *
  * 校验输入 = SEED ^ OD(读才有) ^ PD... ^ (CKS & 0xC0) */
-IL_Status_TypeDef IL_Frame_ParseRsp(IL_Frame_TypeDef *f,const uint8_t *buf,size_t len){
+IOLINK_Status_TypeDef IOLINK_Frame_ParseRsp(IOLINK_Frame_TypeDef *f,const uint8_t *buf,size_t len){
     int pd_len_i;
     uint8_t pd_len;
     size_t need;
     size_t idx=0u;
     uint8_t od=0u;
     uint8_t cks;
-    uint8_t octets[IL_PD_MAX+2u];
+    uint8_t octets[IOLINK_PD_MAX+2u];
     uint8_t n=0u;
     uint8_t i;
 
     if(f==NULL||buf==NULL){
-        return IL_ERR_PARAM;
+        return IOLINK_ERR_PARAM;
     }
-    if(f->rw>IL_RW_READ){
-        return IL_ERR_PARAM;
+    if(f->rw>IOLINK_RW_READ){
+        return IOLINK_ERR_PARAM;
     }
 
     pd_len_i=Frame_MseqPdLen(f->mseq);
     if(pd_len_i<0){
-        return IL_ERR_PARAM;
+        return IOLINK_ERR_PARAM;
     }
     pd_len=(uint8_t)pd_len_i;
 
     /* 读: OD + PD + CKS；写: PD + CKS */
     need=(size_t)pd_len+1u;
-    if(f->rw==IL_RW_READ){
+    if(f->rw==IOLINK_RW_READ){
         need+=1u;
     }
     if(len!=need){
-        return IL_ERR_FRAME;
+        return IOLINK_ERR_FRAME;
     }
 
-    if(f->rw==IL_RW_READ){
+    if(f->rw==IOLINK_RW_READ){
         od=buf[idx++];
     }
     for(i=0u;i<pd_len;i++){
@@ -138,7 +138,7 @@ IL_Status_TypeDef IL_Frame_ParseRsp(IL_Frame_TypeDef *f,const uint8_t *buf,size_
     f->event=(cks&0x80u)!=0u;
     f->pd_valid=((cks&0x40u)==0u);
 
-    if(f->rw==IL_RW_READ){
+    if(f->rw==IOLINK_RW_READ){
         octets[n++]=od;
     }
     for(i=0u;i<pd_len;i++){
@@ -146,8 +146,8 @@ IL_Status_TypeDef IL_Frame_ParseRsp(IL_Frame_TypeDef *f,const uint8_t *buf,size_
     }
     octets[n++]=(uint8_t)(cks&0xC0u);
 
-    if((cks&0x3Fu)!=IL_Cks6Octets(octets,n)){
-        return IL_ERR_CHECKSUM;
+    if((cks&0x3Fu)!=IOLINK_Cks6Octets(octets,n)){
+        return IOLINK_ERR_CHECKSUM;
     }
-    return IL_OK;
+    return IOLINK_OK;
 }

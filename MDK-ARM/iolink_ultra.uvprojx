@@ -1882,29 +1882,29 @@
           <GroupName>Protocol</GroupName>
           <Files>
             <File>
-              <FileName>il_cks.c</FileName>
+              <FileName>iolink_cks.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\User\Protocol\il_cks.c</FilePath>
+              <FilePath>..\User\Protocol\iolink_cks.c</FilePath>
             </File>
             <File>
-              <FileName>il_frame.c</FileName>
+              <FileName>iolink_frame.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\User\Protocol\il_frame.c</FilePath>
+              <FilePath>..\User\Protocol\iolink_frame.c</FilePath>
             </File>
             <File>
-              <FileName>il_types.h</FileName>
+              <FileName>iolink_types.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\User\Protocol\il_types.h</FilePath>
+              <FilePath>..\User\Protocol\iolink_types.h</FilePath>
             </File>
             <File>
-              <FileName>il_cks.h</FileName>
+              <FileName>iolink_cks.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\User\Protocol\il_cks.h</FilePath>
+              <FilePath>..\User\Protocol\iolink_cks.h</FilePath>
             </File>
             <File>
-              <FileName>il_frame.h</FileName>
+              <FileName>iolink_frame.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\User\Protocol\il_frame.h</FilePath>
+              <FilePath>..\User\Protocol\iolink_frame.h</FilePath>
             </File>
           </Files>
         </Group>

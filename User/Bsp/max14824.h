@@ -64,20 +64,8 @@ Max14824_Status_TypeDef Max14824_Init(void);
 Max14824_Status_TypeDef Max14824_WriteReg(uint8_t reg,uint8_t val);
 Max14824_Status_TypeDef Max14824_ReadReg(uint8_t reg,uint8_t *val);
 Max14824_Status_TypeDef Max14824_ReadStatus(Max14824_Regs_TypeDef *st);
-Max14824_Status_TypeDef Max14824Bsp_GetLineLow(uint8_t *low);
-
-Max14824_Status_TypeDef Max14824_SetSioOutput(uint8_t level);//SIO,保证输出电平
 
 Max14824_Status_TypeDef Max14824_SetSdci(uint32_t baud);//SDCI,写cqcconfig
-//空闲态：C/QDEn=1 驱动器常开推挽，TXC 高 -> C/Q 高（避免总线浮空）
-Max14824_Status_TypeDef Max14824_SetIdle(void);
-
-//只改 C/QDEn 位，保留其它配置。唤醒期间需要驱动器常开来模拟 L6360 的 EN 保持
-Max14824_Status_TypeDef Max14824_SetDriverEnable(uint8_t enable);
-
-Max14824_Status_TypeDef Max14824_DriverOff(uint8_t dev);
-Max14824_Status_TypeDef Max14824_Reset(uint8_t dev);//清C/QDEn/Q,要确认uart不在发送
-
 Max14824_Status_TypeDef Max14824_EnableWakeupGen(uint8_t dev);//置 Mode.WuEnBit，进入唤醒极性自动判断
 Max14824_Status_TypeDef Max14824_DisableWakeupGen(uint8_t dev);//清 Mode.WuEnBit，退出唤醒生成
 

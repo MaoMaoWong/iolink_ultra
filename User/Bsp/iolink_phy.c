@@ -176,43 +176,8 @@ void IolinkPhy_Abort(void){
     HAL_GPIO_WritePin(IOLINK_DE_PORT,IOLINK_DE_PIN,GPIO_PIN_RESET);
 }
 
-bool IolinkPhy_LineLow(void){
-    uint8_t low=0u;
-
-    if(Max14824Bsp_GetLineLow(&low)!=MAX_OK){
-        return false;
-    }
-    return low!=0u;
-}
-
-/* 直接读 PB11 引脚判断 C/Q 是否为低（不经 SPI，用于驱动期间测量）。
- * PB11 是 USART3_RX 的复用输入，IDR 仍然反映引脚电平。 */
-bool IolinkPhy_LineLowFast(void){
-    return ((IOLINK_RX_PORT->IDR&IOLINK_RX_PIN)==0u);
-}
-
 void IolinkPhy_SetEventCallback(IolinkPhy_EventCallback_TypeDef cb,void *user){
     s_phy.cb=cb;
     s_phy.user=user;
 }
 
-/* 同步接收：不发送，直接收一次再上报事件 */
-IolinkPhy_Status_TypeDef IolinkPhy_RxStartNow(void){
-    uint16_t n;
-
-    if(s_phy.rx_buf==NULL||s_phy.rx_len==0u){
-        return IOLINKPHY_ERR_PARAM;
-    }
-
-    s_phy.rx_armed=true;
-    n=IolinkPhy_RecvBytes(s_phy.rx_buf,s_phy.rx_len);
-    s_phy.rx_armed=false;
-
-    if(n==0u){
-        IolinkPhy_Emit(IOLINKPHY_EVENT_RX_ERROR,0u);
-        return IOLINKPHY_ERR_HAL;
-    }
-
-    IolinkPhy_Emit(IOLINKPHY_EVENT_RX_DONE,n);
-    return IOLINKPHY_OK;
-}

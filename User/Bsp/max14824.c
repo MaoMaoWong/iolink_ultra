@@ -131,37 +131,6 @@ Max14824_Status_TypeDef Max14824_ReadStatus(Max14824_Regs_TypeDef *st)
 
 /* 读 C/Q 线当前是不是低：q_lvl 本身就是"C/Q 低 = 1"
  * 注意：内部走 ReadStatus，会把中断位清掉 */
-Max14824_Status_TypeDef Max14824Bsp_GetLineLow(uint8_t *low)
-{
-    Max14824_Regs_TypeDef st;
-    Max14824_Status_TypeDef ret;
-
-    if (low == NULL) {
-        return MAX_ERR_PARAM;
-    }
-    ret = Max14824_ReadStatus(&st);
-    if (ret != MAX_OK) {
-        return ret;
-    }
-    *low = st.q_lvl;
-    return MAX_OK;
-}
-
-/* ==================== 初始化 / 复位 ==================== */
-Max14824_Status_TypeDef Max14824_Reset(uint8_t dev)
-{
-    Max14824_Status_TypeDef ret;
-
-    /* 软复位：所有寄存器回默认，状态寄存器清空，IRQ 释放 */
-    ret = Max14824_Xfer(dev, MAX_REG_MODE, 1u, MAX_MODE_RST, NULL);
-    if (ret != MAX_OK) {
-        return ret;
-    }
-
-    (void)Max14824_DelayUs(1000u);      /* 复位保持 1ms */
-
-    return Max14824_Xfer(dev, MAX_REG_MODE, 1u, 0u, NULL);
-}
 
 /* 照参考固件 iolink_bb.c：芯片配置只有一步——
  *     m14_write(1, 0x50u);   delay_us(200);
@@ -200,18 +169,6 @@ Max14824_Status_TypeDef Max14824_Init(void)
     return MAX_OK;
 }
 
-/* ==================== SIO ==================== */
-Max14824_Status_TypeDef Max14824_SetSioOutput(uint8_t level)
-{
-    uint8_t cfg = (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_DRVEN);
-
-    if (level != 0u) {
-        cfg |= MAX_CQ_Q;
-    }
-    /* Q=1 -> C/Q 高；Q=0 -> C/Q 低（TXC/TXQ 空闲为高时才成立） */
-    return Max14824_WriteReg(MAX_REG_CQCONFIG, cfg);
-}
-
 /* ==================== SDCI ====================
  * 本板实测（用 pyocd 逐项验证）：
  *   0x50 = C/Q_PP|HiSlew，C/QDEn=0  -> 驱动器由 TXEN 控制。
@@ -231,39 +188,6 @@ Max14824_Status_TypeDef Max14824_SetSdci(uint32_t baud)
     }
 
     return Max14824_WriteReg(MAX_REG_CQCONFIG, cfg);
-}
-
-/* 空闲态配置：驱动器常开、推挽、TXC 高 -> C/Q 高。
- * 用于唤醒之后和设备应答期间，避免总线浮空被拉低。 */
-Max14824_Status_TypeDef Max14824_SetIdle(void)
-{
-    return Max14824_WriteReg(MAX_REG_CQCONFIG,
-                             (uint8_t)(MAX_CQ_PUSHPULL | MAX_CQ_DRVEN | MAX_CQ_HISLEW));
-}
-
-/* 只改 C/QDEn 位：唤醒期间保持驱动器常开，对应 2024 版 L6360 的 EN_C/Q 一直拉高 */
-Max14824_Status_TypeDef Max14824_SetDriverEnable(uint8_t enable)
-{
-    uint8_t cfg = 0u;
-    Max14824_Status_TypeDef ret;
-
-    ret = Max14824_Xfer(MAX14824_DEV_DEFAULT, MAX_REG_CQCONFIG, 0u, 0u, &cfg);
-    if (ret != MAX_OK) {
-        return ret;
-    }
-
-    if (enable != 0u) {
-        cfg |= MAX_CQ_DRVEN;
-    } else {
-        cfg &= (uint8_t)~MAX_CQ_DRVEN;
-    }
-
-    return Max14824_Xfer(MAX14824_DEV_DEFAULT, MAX_REG_CQCONFIG, 1u, cfg, NULL);
-}
-
-Max14824_Status_TypeDef Max14824_DriverOff(uint8_t dev)
-{
-    return Max14824_Xfer(dev, MAX_REG_CQCONFIG, 1u, MAX_CQ_PUSHPULL, NULL);
 }
 
 /* ==================== 唤醒 ====================

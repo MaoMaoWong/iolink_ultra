@@ -41,15 +41,6 @@ IolinkPhy_Status_TypeDef IolinkPhy_TxStart(uint8_t *buf,uint16_t len);
 
 void IolinkPhy_Abort(void);
 
-//C/Q 当前是否为低（MAX14824 Status.QLvl 反相语义）
-bool IolinkPhy_LineLow(void);
-
-//直接读 PB11 引脚判断 C/Q 是否为低（不经 SPI，用于驱动期间测量）
-bool IolinkPhy_LineLowFast(void);
-
 void IolinkPhy_SetEventCallback(IolinkPhy_EventCallback_TypeDef cb,void *user);
-
-/* 不发送，直接用已登记的缓冲区收一次（同步阻塞） */
-IolinkPhy_Status_TypeDef IolinkPhy_RxStartNow(void);
 
 #endif

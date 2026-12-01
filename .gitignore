@@ -41,3 +41,6 @@ MDK-ARM/.vscode/uv4.log.lock
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# 技术说明文档（只留本地，不入库）
+IO-Link主站技术说明.md

@@ -32,10 +32,9 @@ tools/results/
 # 本机工具状态（embeddedskills 的 CAN/编译配置、日志）
 .embeddedskills/
 
-# 编辑器本地状态
-MDK-ARM/.vscode/keil-assistant.log
-MDK-ARM/.vscode/uv4.log
-MDK-ARM/.vscode/uv4.log.lock
+# 编辑器本地状态（含本机绝对路径，整目录不入库）
+MDK-ARM/.vscode/
+.vscode/
 
 # 系统文件
 Thumbs.db

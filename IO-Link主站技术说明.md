@@ -31,20 +31,62 @@
 
 ### 分层职责
 
-| 层 | 文件 | 职责 | 边界 |
-|---|---|---|---|
-| App | `iolink_app.c/.h` | 全局实例、回调、主循环调度、掉线恢复、距离单位检查 | 只调度，不碰寄存器 |
-| App | `iolink_master.c/.h` | 唤醒建链、周期读、重试与断链判定、周期统计 | 不做字节级收发 |
-| App | `iolink_isdu.c/.h` | I-Service 读写（参数） | 阻塞，只能在主循环调 |
-| App | `dt35.c/.h` | DT35 的 ISDU 索引封装 | 只调 `ISDU_Write8` |
-| Protocol | `iolink_frame.c/.h` | M-sequence 组帧/解析 | 纯字节处理，不碰硬件 |
-| Protocol | `iolink_cks.c/.h` | 6bit 校验折叠 | 纯函数 |
-| Protocol | `iolink_types.h` | 共用类型、通道/类型枚举 | 与硬件无关 |
-| Bsp | `iolink_phy.c/.h` | C/Q 线收发（USART3） | 只管搬运 |
-| Bsp | `max14824.c/.h` | MAX14824 寄存器与工作模式 | 只管芯片 |
-| Link | `can_link.c/.h` | CAN 初始化、打包、发送 | 与 IO-Link 解耦 |
-| Config | `board.h` | 引脚映射 | 只在这里映射一次 |
-| Config | `iolink_config.h` | 周期、超时、重试、波特率 | 全项目参数总闸 |
+下表按**代码实际行为**填写，「边界」一栏是这一层**允许**做什么，`⚠` 标的是目前还没做到的。
+
+| 层 | 文件 | 职责 | 边界 | 实际 |
+|---|---|---|---|---|
+| App | `iolink_app.c/.h` | 全局实例、HAL 回调转发、主循环调度、掉线恢复调度、距离单位检查 | 只调度，不碰寄存器 | ✅ 只调初始化 API |
+| App | `iolink_master.c/.h` | 唤醒建链、周期事务、状态机、重试、周期统计 | 不做字节级收发 | ⚠ **直接操作 GPIO 和 MAX14824 寄存器**（唤醒序列） |
+| App | `iolink_isdu.c/.h` | ISDU 分段收发、轮询、校验 | 阻塞，只能在主循环调 | ✅ 经 `Master_Transact` 收发 |
+| App | `dt35.c/.h` | DT35 的 ISDU 索引封装 | 只调 `ISDU_Write8` | ✅ |
+| Protocol | `iolink_frame.c/.h` | M-sequence 组帧/解析 | 纯字节处理，不碰硬件 | ✅ 零 HAL 依赖 |
+| Protocol | `iolink_cks.c/.h` | 6bit 校验折叠 | 纯函数 | ✅ |
+| Protocol | `iolink_types.h` | 共用类型、通道/类型枚举 | 与硬件无关 | ✅ |
+| Bsp | `iolink_phy.c/.h` | C/Q 线收发、TXEN 控制、波特率、逐字节接收 | 只管 C/Q 线，不认识协议 | ✅ |
+| Bsp | `max14824.c/.h` | 寄存器读写、SPI 时序、IRQ 标志、SDCI 配置 | 只管芯片，不碰 UART | ✅ |
+| Link | `can_link.c/.h` | CAN 初始化、打包、发送 | 与 IO-Link 解耦 | ✅ |
+| Config | `board.h` | 引脚映射 | 只在这里映射一次 | ✅ |
+| Config | `iolink_config.h` | 周期、超时、重试、波特率 | 全项目参数总闸 | ✅ |
+
+### ⚠ 已知的分层越界：唤醒序列
+
+`Master_Wakeup()` 里有这段：
+
+```c
+HAL_GPIO_WritePin(IOLINK_TX_PORT, IOLINK_TX_PIN, GPIO_PIN_SET);   // 拉 TXC
+HAL_GPIO_WritePin(MAX_WUEN_PORT, MAX_WUEN_PIN, GPIO_PIN_SET);     // WUEN 高
+IolinkPhy_DelayUs(2000u);
+HAL_GPIO_WritePin(MAX_WUEN_PORT, MAX_WUEN_PIN, GPIO_PIN_RESET);   // WUEN 低
+(void)Max14824_WriteReg(MAX_REG_CQCONFIG, ...);                   // 写芯片寄存器
+```
+
+App 层直接动了 GPIO 和 MAX14824 寄存器。**这是目前唯一一处越界**，也是上面那张表里「不做字节级收发」这句话站不住的原因。
+
+唤醒序列是实测调通的，改动需要重新烧录验证，所以暂时按现状记录、没动。正确的拆法是把这段下沉：
+
+```
+Max14824_GenerateWakeupPulse()   ← WUEN 脉冲 + CQConfig 配置（放 max14824.c）
+IolinkPhy_SetTxc(uint8_t level)  ← TXC 电平（放 iolink_phy.c）
+```
+
+`Master_Wakeup()` 里只留调用。
+
+### 头文件对外接口
+
+只有 `iolink_app.h` 是给外部用的，`main.c` 实际只调前两个：
+
+| 头文件 | 对外接口 | 说明 |
+|---|---|---|
+| `iolink_app.h` | `IolinkApp_Init`、`IolinkApp_Tick` | `main.c` 唯一调用方 |
+| | `IolinkApp_IsOperate`、`GetPd`、`GetPdValid` | 应用层查询接口，也可不用 |
+| `iolink_master.h` | `Master_Init/Process/Recover/Transact/StatsReset` | 给 `iolink_app.c`、`iolink_isdu.c` |
+| `iolink_isdu.h` | `ISDU_Write8`、`ISDU_Read` | 给 `dt35.c`、`iolink_app.c` |
+| `dt35.h` | 6 个 `DT35_Set*` | 目前只用 `SetResolution` |
+| `iolink_phy.h` | `Init/SetBaud/RxArm/TxStart/Abort/DelayUs/SetEventCallback` | 给 Master、ISDU |
+| `max14824.h` | `Init/WriteReg/ReadReg/ReadStatus/SetSdci/OnIrq`、`Enable/DisableWakeupGen`、`TakeIrq` | 给 App、Master、Phy |
+| `can_link.h` | `CanLink_Init`、`CanLink_SendPd` | 给 `iolink_app.c` |
+| `iolink_frame.h` | `IOLINK_Frame_BuildReq`、`ParseRsp` | 给 Master |
+| `iolink_cks.h` | `IOLINK_Cks6`、`Cks6Octets` | 给 frame |
 
 `readme.md` 里规划的 `Debug/` 层目前还没用上，诊断量放在各自的模块里（见第七节）。
 
@@ -135,7 +177,11 @@ cmd = (write ? 0x00 : 0x80) | ((dev & 0x0F) << 2) | (reg & 0x03);
 | C/Q ↔ RX | **同相**，PB11 高 = C/Q 高，不需要取反 |
 | TXEN | 高 = 驱动器接管总线，低 = 释放 |
 
-`IolinkPhy_LineLowFast()` 直接读 PB11 的 IDR 判断线电平（AF 输入引脚 IDR 仍然有效）。
+> 极性的判定踩过坑：用 `C/QDEn=1`（强制推挽、驱动器常开）测出来的极性是**反的**，
+> 和实际工作模式 `0x50 + TXEN` 不一样。同一颗芯片的两条内部通路，测特性必须在最终工况下测。
+
+> 曾经有 `IolinkPhy_LineLow()` / `LineLowFast()` 用来读 C/Q 电平，但全工程没有调用方，
+> 已删除（commit `a38cedf`）。需要时可以从 git 历史取回。
 
 ### 2.5 时基
 
@@ -452,6 +498,9 @@ pyocd commander -t stm32f072cbtx -c "read8 <s_master+4> 1"
 | 3 | `IOLINK_CYCLE_MS=3` 实际跑 4ms | 达不到 3ms 周期 | HAL tick 是 1ms 粒度；要更快得换成 TIM3 微秒调度 |
 | 4 | `readme.md` 规划的 `Debug/` 层未使用 | 诊断代码分散在各模块 | 影响不大，暂不整理 |
 | 5 | 0.1mm 分辨率下 16 位上限 6553.5mm | 超过会溢出 | 测远距离需把 `0x69` 改成 1（1mm） |
+| 6 | **唤醒序列在 App 层直接操作 GPIO/寄存器** | 分层不干净，改唤醒逻辑要翻两个模块 | 见第一节「已知的分层越界」，拆法已写明，未动手 |
+| 7 | 唤醒没做 CQ 电平分支 | DT35 能唤起，换从站可能失效 | 参考实现在 `dl_wake_up` 里先读 CQ 电平分两支，我们直接发唤醒帧 |
+| 8 | 唤醒帧用 COM2 而非 COM3 | 不符合 IO-Link 规范 | DT35 接受，暂未改 |
 
 ---
 

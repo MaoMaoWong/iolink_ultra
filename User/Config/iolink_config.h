@@ -23,13 +23,14 @@
 #define IOLINK_BAUD_COM3           230400u
 
 //多条 IO-Link 通道挂在同一条 CAN 总线上，报文靠 ID 区分来源
-//  ID = 板号 << 8 | 功能码    板1=0x161 板2=0x261 板3=0x361 板4=0x461
+//  ID = 功能码 << 4 | 板号    板1=0x611 板2=0x612 板3=0x613 板4=0x614
+//  板号范围 1..15（标准帧 11 位，0x61F 是上限）
 #define IOLINK_BOARD_ID            2u
 
-//功能码：过程数据
+//功能码：过程数据（占 ID 的 bit7:4）
 #define IOLINK_CAN_FUNC_PD         0x061u
 
-//拼出实际发送用的标准帧 ID
-#define IOLINK_CAN_PD_ID           ((uint16_t)((IOLINK_BOARD_ID << 8) | IOLINK_CAN_FUNC_PD))
+//拼出实际发送用的标准帧 ID：功能码放高位，板号占最低 4 位
+#define IOLINK_CAN_PD_ID           ((uint16_t)((IOLINK_CAN_FUNC_PD << 4) | (IOLINK_BOARD_ID & 0x0Fu)))
 
 #endif

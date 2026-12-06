@@ -169,13 +169,10 @@ static IOLINK_Status_TypeDef ISDU_ReadBody(Master_TypeDef *m,uint8_t index,uint8
     return IOLINK_OK;
 }
 
-/* ISDU 流控 Abort(0x1F)：把设备当前 ISDU 服务整个扔掉、状态机回 Idle。
- *
- * 写序列任何一步失败，设备手里可能攥着半个请求或者没被取走的应答字节，
- * 下一个事务就会读到上一次的残留（实测读请求拿回了写的 0x52）。
- * Abort 是唯一能不管错在哪一步都回到干净状态的手段。
- *
- * 应答长度按写正应答(3 字节)登记，错了也无所谓——事务本身已经到达设备。 */
+/* ISDU 流控 Abort(0x1F)：把设备当前 ISDU 服务整个扔掉、状态机回 Idle。写序列任何一步失败，
+设备手里可能攥着半个请求或者没被取走的应答字节，下一个事务就会读到上一次的残留（实测读请求拿回了写的 0x52）。
+Abort 是唯一能不管错在哪一步都回到干净状态的手段。应答长度按写正应答(3 字节)登记。 */
+
 static void ISDU_Abort(Master_TypeDef *m){
     (void)Master_Transact(m,IOLINK_RW_WRITE,IOLINK_CH_ISDU,0x1Fu,IOLINK_MSEQ_2,0x00u,3u);
     IolinkPhy_DelayUs(ISDU_SEG_GAP_US);
@@ -190,7 +187,7 @@ IOLINK_Status_TypeDef ISDU_Write8(Master_TypeDef *m,uint8_t index,uint8_t data){
     }
     st=ISDU_Write8Body(m,index,data);
     if(st!=IOLINK_OK){
-        ISDU_Abort(m);      /* 失败就复位，别把脏状态留给下一个事务 */
+        ISDU_Abort(m);//失败就复位
     }
     ISDU_End(m);
     return st;

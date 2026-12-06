@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""IO-Link 主站稳定度监测（默认 30 分钟），数据源为 CAN 总线上的 0x061。
+"""IO-Link 主站稳定度监测（默认 30 分钟），数据源为 CAN 总线上的 0x61x。
 
 全程无人值守，不依赖调试口。结果落在脚本同级的 results/ 下。
 
 用法：
-    python iolink_stability.py                 # 默认 30 分钟
+    python iolink_stability.py                 # 默认 30 分钟，监听 0x612
     python iolink_stability.py --minutes 1     # 快速自检
     python iolink_stability.py --probe         # 只抓 3 秒，验证帧率和解析
+    python iolink_stability.py --id 0x611      # 指定板号对应的 ID
 
 报文格式（固件 CanLink_SendPd）：
-    ID 0x061, DLC 3
+    ID 0x612（默认板号 2，--id 可改）, DLC 3
     data[0] = 距离低字节
     data[1] = 距离高字节
     data[2] = 有效位（1=有效）
@@ -35,7 +36,7 @@ try:
 except Exception:
     pass
 
-CAN_ID = 0x061
+DEFAULT_CAN_ID = 0x612
 
 # 判定阈值
 GAP_WARN_MS = 50.0     # 相邻帧间隔超过这个，记一条事件（正常约 4~6ms）
@@ -72,7 +73,7 @@ def summarize(st):
     return s
 
 
-def write_summary_txt(path, s):
+def write_summary_txt(path, s, can_id):
     L = []
     L.append("IO-Link 主站 CAN 稳定度监测报告")
     L.append("=" * 44)
@@ -80,7 +81,7 @@ def write_summary_txt(path, s):
     L.append("结束      : %s" % s["ended"])
     L.append("时长      : %.1f 秒" % s["duration_s"])
     L.append("")
-    L.append("报文      : ID 0x%03X, DLC 3" % CAN_ID)
+    L.append("报文      : ID 0x%03X, DLC 3" % can_id)
     L.append("总帧数    : %d" % s["frames"])
     L.append("平均帧率  : %.2f Hz" % s["frame_rate_hz"])
     L.append("有效帧    : %d  (%.2f%%)" % (s["valid_frames"],
@@ -111,8 +112,11 @@ def main():
     ap.add_argument("--minutes", type=float, default=30.0)
     ap.add_argument("--channel", default="PCAN_USBBUS1")
     ap.add_argument("--bitrate", type=int, default=500000)
+    ap.add_argument("--id", type=lambda v: int(v, 0), default=DEFAULT_CAN_ID,
+                    help="监听的 CAN ID（默认 0x612）")
     ap.add_argument("--probe", action="store_true")
     args = ap.parse_args()
+    can_id = args.id
 
     import can
     bus = can.Bus(interface="pcan", channel=args.channel, bitrate=args.bitrate)
@@ -123,12 +127,12 @@ def main():
             sample = None
             while time.monotonic() - t0 < 3.0:
                 m = bus.recv(timeout=0.2)
-                if m is not None and m.arbitration_id == CAN_ID:
+                if m is not None and m.arbitration_id == can_id:
                     n += 1
                     if sample is None:
                         sample = parse_frame(m.data)
-            print("3 秒内 0x061 帧数 %d，约 %.1f Hz，样例 %s"
-                  % (n, n / 3.0, sample))
+            print("3 秒内 0x%03X 帧数 %d，约 %.1f Hz，样例 %s"
+                  % (can_id, n, n / 3.0, sample))
             return 0
 
         duration_s = args.minutes * 60.0
@@ -156,7 +160,7 @@ def main():
 
         log("输出目录: %s" % outdir)
         log("计划 %.1f 分钟，监听 0x%03X @ %d bps"
-            % (args.minutes, CAN_ID, args.bitrate))
+            % (args.minutes, can_id, args.bitrate))
 
         st = {
             "started": datetime.now().isoformat(timespec="seconds"),
@@ -214,7 +218,7 @@ def main():
                 st["silences"] += 1
                 event("总线静默 >%.0fms" % SILENCE_MS)
                 continue
-            if msg.arbitration_id != CAN_ID:
+            if msg.arbitration_id != can_id:
                 continue
 
             now = time.monotonic()
@@ -298,7 +302,7 @@ def main():
         ev_f.close()
 
         summary = summarize(st)
-        write_summary_txt(os.path.join(outdir, "summary.txt"), summary)
+        write_summary_txt(os.path.join(outdir, "summary.txt"), summary, can_id)
         json.dump(summary, open(os.path.join(outdir, "summary.json"), "w",
                                 encoding="utf-8"), ensure_ascii=False, indent=2)
 

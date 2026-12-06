@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""抓一段 0x061，用驱动硬件时间戳做帧间隔直方图。
+"""抓一段 0x61x（默认 0x612），用驱动硬件时间戳做帧间隔直方图。
 
 用来分辨「帧间隔异常」是固件真的停顿，还是 python-can 批量收报造成的假象：
   - msg.timestamp  ：PCAN 设备时钟（硬件时间戳）
@@ -10,8 +10,9 @@
 说明问题在接收端，不在固件。
 
 用法：
-    python can_gap_hist.py            # 默认抓 5 秒
+    python can_gap_hist.py            # 默认抓 5 秒，监听 0x612
     python can_gap_hist.py -s 10
+    python can_gap_hist.py --id 0x611 # 指定板号对应的 ID
 """
 
 import argparse
@@ -24,7 +25,7 @@ try:
 except Exception:
     pass
 
-CAN_ID = 0x061
+DEFAULT_CAN_ID = 0x612
 
 
 def hist(values, bucket):
@@ -57,7 +58,10 @@ def main():
     ap.add_argument("-s", "--seconds", type=float, default=5.0)
     ap.add_argument("--channel", default="PCAN_USBBUS1")
     ap.add_argument("--bitrate", type=int, default=500000)
+    ap.add_argument("--id", type=lambda v: int(v, 0), default=DEFAULT_CAN_ID,
+                    help="监听的 CAN ID（默认 0x612）")
     args = ap.parse_args()
+    can_id = args.id
 
     import can
     try:
@@ -74,7 +78,7 @@ def main():
         t_end = time.monotonic() + args.seconds
         while time.monotonic() < t_end:
             m = bus.recv(timeout=0.2)
-            if m is None or m.arbitration_id != CAN_ID:
+            if m is None or m.arbitration_id != can_id:
                 continue
             hw_ts.append(m.timestamp)
             mono_ts.append(time.monotonic())

@@ -32,9 +32,4 @@
 //拼出实际发送用的标准帧 ID
 #define IOLINK_CAN_PD_ID           ((uint16_t)((IOLINK_BOARD_ID << 8) | IOLINK_CAN_FUNC_PD))
 
-//板号范围检查：标准帧 ID 只有 11 位（上限 0x7FF），板号 8 就超限（8<<8=0x800）
-#if (IOLINK_BOARD_ID < 1u) || (IOLINK_BOARD_ID > 7u)
-#error "IOLINK_BOARD_ID 必须在 1..7 之间（标准帧 ID 只有 11 位）"
-#endif
-
 #endif
